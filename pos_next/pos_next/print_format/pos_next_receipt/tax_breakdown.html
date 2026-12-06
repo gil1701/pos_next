@@ -1,0 +1,31 @@
+<!-- POS Next tax breakdown -->
+{%- set tax_rows = namespace(has_amount=false, total=0) -%}
+{%- set positive_credit_note = doc.is_return and (doc.dgii_ecf_type|string) == "34" -%}
+{%- for tax in doc.taxes or [] -%}
+{%- if tax.tax_amount -%}
+{%- set tax_rows.has_amount = true -%}
+{%- set tax_rows.total = tax_rows.total + tax.tax_amount -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set total_taxes = doc.total_taxes_and_charges or tax_rows.total -%}
+{%- if total_taxes or tax_rows.has_amount -%}
+{%- for tax in doc.taxes or [] -%}
+{%- if tax.tax_amount -%}
+<div class="row" style="font-size: 11px;">
+	<span>{{ (tax.description or tax.account_head or "Impuesto")|e }}{{ " (" ~ tax.rate ~ "%)" if tax.rate and tax.charge_type != "Actual" else "" }}:</span>
+	<span>{{ currency_symbol }} {{ "{:,.2f}".format(tax.tax_amount|abs if positive_credit_note else tax.tax_amount) }}</span>
+</div>
+{%- endif -%}
+{%- endfor -%}
+{%- if doc.taxes and not tax_rows.has_amount -%}
+<div class="row" style="font-size: 11px;">
+	<span>Tipos de impuesto:</span>
+	<span>{%- for tax in doc.taxes -%}{{ (tax.description or tax.account_head or "Impuesto")|e }}{{ " (" ~ tax.rate ~ "%)" if tax.rate and tax.charge_type != "Actual" else "" }}{%- if not loop.last -%}, {% endif %}{%- endfor -%}</span>
+</div>
+{%- endif -%}
+{%- set display_total_taxes = total_taxes|abs if positive_credit_note else total_taxes -%}
+<div class="row" style="font-size: 11px; font-weight: bold;">
+	<span>Total impuestos:</span>
+	<span>{{ currency_symbol }} {{ "{:,.2f}".format(display_total_taxes) }}</span>
+</div>
+{%- endif -%}

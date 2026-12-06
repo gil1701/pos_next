@@ -1,0 +1,56 @@
+{
+	"name": "pos-next-frontend",
+	"private": true,
+	"version": "2.0.0",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build --base=/assets/pos_next/pos/ && node -e \"const fs=require('fs');fs.copyFileSync('../pos_next/public/pos/sw.js','../pos_next/www/pos-sw.js')\"",
+		"preview": "vite preview",
+		"lint": "biome check .",
+		"lint:fix": "biome check --write .",
+		"format": "biome format --write .",
+		"test": "vitest",
+		"test:run": "vitest run",
+		"test:coverage": "vitest run --coverage",
+		"copy-html-entry": "cp ../pos_next/public/pos/index.html ../pos_next/www/pos.html"
+	},
+	"dependencies": {
+		"@abdulrysr/saudi-riyal-new-symbol-font": "^1.0.8",
+		"@babel/helper-compilation-targets": "^7.28.6",
+		"@pinia/testing": "^1.0.3",
+		"@vue/test-utils": "^2.4.6",
+		"browserslist": "^4.28.1",
+		"core-js-compat": "^3.48.0",
+		"dexie": "^4.2.0",
+		"feather-icons": "^4.29.2",
+		"frappe-ui": "^0.1.240",
+		"pinia": "^3.0.4",
+		"qz-tray": "^2.2.5",
+		"reka-ui": "^2.5.0",
+		"socket.io-client": "^4.7.2",
+		"vue": "3.5.13",
+		"vue-router": "^4.5.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "1.9.4",
+		"@iconify-json/lucide": "^1.2.79",
+		"@vitejs/plugin-vue": "^5.2.4",
+		"@vitest/coverage-v8": "^4.1.11",
+		"autoprefixer": "^10.4.24",
+		"baseline-browser-mapping": "^2.9.19",
+		"jsdom": "^25.0.1",
+		"postcss": "^8.4.5",
+		"tailwindcss": "^3.4.15",
+		"vite": "^6.4.3",
+		"vite-plugin-pwa": "^1.0.3",
+		"vite-plugin-static-copy": "^2.3.2",
+		"vitest": "^4.1.11",
+		"workbox-build": "^7.3.0",
+		"workbox-window": "^7.3.0"
+	},
+	"resolutions": {
+		"baseline-browser-mapping": "^2.9.19",
+		"vite": "^6.4.3"
+	}
+}

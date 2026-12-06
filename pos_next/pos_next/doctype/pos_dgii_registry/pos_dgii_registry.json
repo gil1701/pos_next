@@ -1,0 +1,108 @@
+{
+ "actions": [],
+ "creation": "2026-12-01 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "source_file",
+  "downloaded_file",
+  "automatic_updates",
+  "download_status",
+  "last_attempt_at",
+  "last_success_at",
+  "next_retry_at",
+  "downloaded_bytes",
+  "last_error",
+  "imported_at",
+  "record_count"
+ ],
+ "fields": [
+  {
+   "description": "Adjunte aquí un ZIP, CSV o TXT descargado de la DGII para importarlo manualmente.",
+   "fieldname": "source_file",
+   "fieldtype": "Attach",
+   "label": "Archivo oficial DGII"
+  },
+  {
+   "fieldname": "downloaded_file",
+   "fieldtype": "Data",
+   "label": "Último archivo descargado automáticamente",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "description": "Use los botones Pausar y Reanudar para controlar las actualizaciones automáticas.",
+   "fieldname": "automatic_updates",
+   "fieldtype": "Check",
+   "label": "Actualizar automáticamente",
+   "read_only": 1
+  },
+  {
+   "default": "Not started",
+   "fieldname": "download_status",
+   "fieldtype": "Select",
+   "label": "Estado de descarga",
+   "options": "Not started\nQueued\nDownloading\nImporting\nPausing\nPaused\nUpdated\nRetry scheduled",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_attempt_at",
+   "fieldtype": "Datetime",
+   "label": "Último intento",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_success_at",
+   "fieldtype": "Datetime",
+   "label": "Última actualización exitosa",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_retry_at",
+   "fieldtype": "Datetime",
+   "label": "Próximo reintento",
+   "read_only": 1
+  },
+  {
+   "fieldname": "downloaded_bytes",
+   "fieldtype": "Int",
+   "label": "Bytes descargados",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Último error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "imported_at",
+   "fieldtype": "Datetime",
+   "label": "Última importación",
+   "read_only": 1
+  },
+  {
+   "fieldname": "record_count",
+   "fieldtype": "Int",
+   "label": "Registros importados",
+   "read_only": 1
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "POS Next",
+ "name": "POS DGII Registry",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

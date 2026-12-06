@@ -1,0 +1,228 @@
+"""Regression tests for DGII payment classification in the POS payment flows."""
+
+import ast
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from pos_next import install
+from pos_next.api import dgii_payments
+
+
+class TestDgiiPaymentClassification(unittest.TestCase):
+	def setUp(self):
+		self.fake_frappe = SimpleNamespace(
+			get_installed_apps=Mock(return_value=["frappe", "erpnext", "dgii_encf", "pos_next"]),
+			get_meta=Mock(),
+			throw=Mock(),
+			db=SimpleNamespace(get_value=Mock()),
+		)
+
+		def get_meta(doctype):
+			meta = Mock()
+			meta.has_field.side_effect = lambda fieldname: (
+				(fieldname == dgii_payments.MODE_OF_PAYMENT_FIELD)
+				if doctype == "Mode of Payment"
+				else (fieldname == dgii_payments.PAYMENT_ENTRY_FIELD)
+			)
+			return meta
+
+		self.fake_frappe.get_meta.side_effect = get_meta
+		self.fake_frappe.throw.side_effect = lambda message, **kwargs: (_ for _ in ()).throw(
+			ValueError(message)
+		)
+		self.fake_frappe.db.get_value.side_effect = lambda doctype, name, fieldname: {
+			"Cash": "Efectivo",
+			"Card": "Tarjeta de crédito",
+			"Debit Card": "Tarjeta de débito",
+			"Bank Transfer": "Transferencia",
+			"Gift Certificate": "Bono o certificado de regalo",
+		}.get(name)
+		self.frappe_patch = patch.object(dgii_payments, "frappe", self.fake_frappe)
+		self.frappe_patch.start()
+		self.addCleanup(self.frappe_patch.stop)
+		self.translation_patch = patch.object(dgii_payments, "_", side_effect=lambda message: message)
+		self.translation_patch.start()
+		self.addCleanup(self.translation_patch.stop)
+
+	def test_cash_payment_keeps_amount_and_gets_explicit_classification(self):
+		invoice = {
+			"name": "SINV-TEST-1",
+			"is_pos": 1,
+			"dgii_ecf_type": "32",
+			"grand_total": 100,
+			"outstanding_amount": 0,
+			"payments": [{"mode_of_payment": "Cash", "amount": 100}],
+		}
+
+		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
+
+		self.assertEqual(invoice["payments"][0]["amount"], 100)
+		self.assertEqual(invoice["payments"][0]["dgii_payment_method"], "Efectivo")
+		self.assertEqual(invoice["grand_total"], 100)
+
+	def test_mixed_payments_keep_individual_amounts_and_categories(self):
+		invoice = {
+			"is_pos": 1,
+			"dgii_ecf_type": "31",
+			"payments": [
+				{"mode_of_payment": "Cash", "amount": 25},
+				{"mode_of_payment": "Card", "amount": 50},
+				{"mode_of_payment": "Bank Transfer", "amount": 25},
+			],
+		}
+
+		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
+
+		self.assertEqual(
+			[(row["amount"], row["dgii_payment_method"]) for row in invoice["payments"]],
+			[
+				(25, "Efectivo"),
+				(50, "Tarjeta de crédito"),
+				(25, "Transferencia"),
+			],
+		)
+		category_totals = {}
+		for row in invoice["payments"]:
+			category_totals[row["dgii_payment_method"]] = (
+				category_totals.get(row["dgii_payment_method"], 0) + row["amount"]
+			)
+		self.assertEqual(category_totals, {"Efectivo": 25, "Tarjeta de crédito": 50, "Transferencia": 25})
+
+	def test_partial_payment_keeps_only_collected_amount_and_credit_balance(self):
+		invoice = {
+			"is_pos": 1,
+			"dgii_ecf_type": "32",
+			"grand_total": 100,
+			"paid_amount": 40,
+			"outstanding_amount": 60,
+			"payments": [{"mode_of_payment": "Debit Card", "amount": 40}],
+		}
+
+		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
+
+		self.assertEqual(invoice["payments"], [
+			{"mode_of_payment": "Debit Card", "amount": 40, "dgii_payment_method": "Tarjeta de débito"}
+		])
+		self.assertEqual(invoice["outstanding_amount"], 60)
+		self.assertEqual(sum(row["amount"] for row in invoice["payments"]), invoice["paid_amount"])
+
+	def test_b02_and_ecf_payments_without_mapping_are_rejected(self):
+		for invoice in (
+			{"ncf_type": "B02", "payments": [{"mode_of_payment": "Unmapped", "amount": 20}]},
+			{"dgii_ecf_type": "44", "payments": [{"mode_of_payment": "Unmapped", "amount": 20}]},
+		):
+			with self.subTest(invoice_type=invoice.get("ncf_type") or invoice.get("dgii_ecf_type")):
+				with self.assertRaisesRegex(ValueError, "DGII payment method"):
+					dgii_payments.apply_sales_invoice_payment_classifications(invoice)
+
+	def test_no_payment_rows_do_not_create_a_default_tender(self):
+		invoice = {"is_pos": 1, "dgii_ecf_type": "32", "payments": []}
+
+		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
+
+		self.assertEqual(invoice["payments"], [])
+		self.fake_frappe.db.get_value.assert_not_called()
+
+	def test_payment_entry_is_classified_without_changing_reference_or_amount(self):
+		payment_entry = SimpleNamespace(
+			mode_of_payment="Card",
+			dgii_payment_method=None,
+			references=[{"reference_doctype": "Sales Invoice", "reference_name": "SINV-TEST-2", "allocated_amount": 40}],
+			paid_amount=40,
+		)
+		invoice = {"dgii_ecf_type": "31", "name": "SINV-TEST-2"}
+
+		dgii_payments.apply_payment_entry_classification(payment_entry, invoice)
+
+		self.assertEqual(payment_entry.dgii_payment_method, "Tarjeta de crédito")
+		self.assertEqual(payment_entry.paid_amount, 40)
+		self.assertEqual(payment_entry.references[0]["reference_name"], "SINV-TEST-2")
+		self.assertEqual(payment_entry.references[0]["allocated_amount"], 40)
+
+	def test_unpaid_non_electronic_invoice_does_not_require_dgii_configuration(self):
+		self.fake_frappe.get_installed_apps.return_value = ["frappe", "erpnext", "pos_next"]
+		invoice = {"is_pos": 1, "payments": [{"mode_of_payment": "Cash", "amount": 10}]}
+		self.fake_frappe.db.get_value.side_effect = None
+		self.fake_frappe.db.get_value.return_value = None
+
+		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
+
+		self.assertIsNone(invoice["payments"][0]["dgii_payment_method"])
+
+	def test_paused_ecf_invoice_without_fiscal_type_keeps_standard_payment_flow(self):
+		invoice = {
+			"is_pos": 1,
+			"dgii_ecf_type": "",
+			"payments": [{"mode_of_payment": "Unmapped", "amount": 10}],
+		}
+		self.fake_frappe.db.get_value.return_value = None
+
+		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
+
+		self.assertIsNone(invoice["payments"][0]["dgii_payment_method"])
+
+	def test_install_creates_explicit_mapping_and_payment_row_fields(self):
+		self.fake_frappe.db.exists = Mock(return_value=True)
+		with (
+			patch.object(install, "frappe", self.fake_frappe),
+			patch("frappe.custom.doctype.custom_field.custom_field.create_custom_fields") as create_fields,
+		):
+			install.ensure_dgii_payment_classification_fields()
+
+		fields_by_doctype = create_fields.call_args.args[0]
+		mode_field = fields_by_doctype["Mode of Payment"][0]
+		invoice_payment_field = fields_by_doctype["Sales Invoice Payment"][0]
+		self.assertEqual(mode_field["fieldname"], dgii_payments.MODE_OF_PAYMENT_FIELD)
+		self.assertEqual(
+			mode_field["options"].splitlines(), list(dgii_payments.PAYMENT_METHOD_OPTIONS)
+		)
+		self.assertEqual(invoice_payment_field["fieldname"], "dgii_payment_method")
+		self.assertEqual(invoice_payment_field["fieldtype"], "Select")
+		self.assertEqual(invoice_payment_field["read_only"], 1)
+
+	def test_initial_pos_checkout_does_not_create_payment_entries(self):
+		app_root = Path(__file__).resolve().parents[2]
+		source = (app_root / "pos_next" / "api" / "invoices.py").read_text(encoding="utf-8")
+		tree = ast.parse(source)
+		submit_invoice = next(
+			node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "submit_invoice"
+		)
+		called_functions = {
+			node.func.id for node in ast.walk(submit_invoice) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+		}
+		called_attributes = {
+			node.func.attr
+			for node in ast.walk(submit_invoice)
+			if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+		}
+		self.assertIn("submit", called_attributes)
+		self.assertNotIn("create_payment_entry", called_functions)
+
+	def test_api_and_sales_invoice_hooks_import_in_a_clean_process(self):
+		app_root = Path(__file__).resolve().parents[2]
+		env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(app_root), *sys.path])}
+		result = subprocess.run(
+			[
+				sys.executable,
+				"-c",
+				"from pos_next.api import dgii_payments, invoices, partial_payments; "
+				"import pos_next.hooks as hooks; "
+				"assert callable(dgii_payments.apply_sales_invoice_payment_classifications); "
+				"assert callable(partial_payments.create_payment_entry); "
+				"assert hooks.doc_events['Sales Invoice']['before_submit']",
+			],
+			cwd=app_root,
+			env=env,
+			capture_output=True,
+			text=True,
+		)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == "__main__":
+	unittest.main()

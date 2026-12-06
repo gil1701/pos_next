@@ -1,0 +1,40 @@
+<!-- POS Next DGII receipt details -->
+{%- if doc.dgii_ecf_type -%}
+{%- set ecf_type = doc.dgii_ecf_type|string -%}
+{%- set ecf_type_names = {"31": "Factura de Crédito Fiscal Electrónica", "32": "Factura de Consumo Electrónica", "34": "Nota de Crédito Electrónica", "44": "Comprobante Electrónico para Regímenes Especiales", "45": "Comprobante Electrónico Gubernamental"} -%}
+<div style="margin-bottom: 2px;"><strong>{{ ecf_type_names.get(ecf_type, "e-CF " ~ ecf_type)|e }}</strong></div>
+{%- if doc.dgii_encf -%}
+<div style="margin-bottom: 2px;"><b>e-NCF:</b> {{ doc.dgii_encf|e }}</div>
+{%- set sequence_expiry_date = get_pos_invoice_ecf_expiry_date(doc.name) -%}
+{%- if sequence_expiry_date -%}
+<div style="margin-bottom: 2px;"><b>Vencimiento de secuencia:</b> {{ sequence_expiry_date|e }}</div>
+{%- endif -%}
+{%- endif -%}
+{%- if ecf_type == "34" and doc.is_return and doc.return_against -%}
+<div style="margin-bottom: 2px;"><b>Factura modificada:</b> {{ doc.return_against|e }}</div>
+{%- if frappe.db.exists("DocType", "ECF Document") -%}
+{%- set credit_note_ecf = frappe.db.get_value("ECF Document", {"sales_invoice": doc.name, "ecf_type": "34"}, ["modified_ecf_encf", "modified_ecf_document"], as_dict=True) -%}
+{%- if credit_note_ecf -%}
+{%- set modified_ecf_encf = credit_note_ecf.modified_ecf_encf -%}
+{%- if not modified_ecf_encf and credit_note_ecf.modified_ecf_document -%}
+{%- set modified_ecf_encf = frappe.db.get_value("ECF Document", credit_note_ecf.modified_ecf_document, "encf") -%}
+{%- endif -%}
+{%- if modified_ecf_encf -%}
+<div style="margin-bottom: 2px;"><b>Comprobante fiscal modificado:</b> {{ modified_ecf_encf|e }}</div>
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- if ecf_type != "32" or (doc.grand_total or 0) >= 250000 -%}
+{%- set buyer_name = doc.customer_name or frappe.db.get_value("Customer", doc.customer, "customer_name") -%}
+{%- set buyer_tax_id = doc.tax_id or frappe.db.get_value("Customer", doc.customer, "tax_id") -%}
+{%- if buyer_name -%}
+<div style="margin-bottom: 2px;"><b>Razón social:</b> {{ buyer_name|e }}</div>
+{%- endif -%}
+{%- if buyer_tax_id -%}
+<div style="margin-bottom: 2px;"><b>RNC/Cédula:</b> {{ buyer_tax_id|e }}</div>
+{%- endif -%}
+{%- endif -%}
+{%- elif doc.customer_name -%}
+<div style="margin-bottom: 2px;"><b>Cliente:</b> {{ doc.customer_name }}</div>
+{%- endif -%}

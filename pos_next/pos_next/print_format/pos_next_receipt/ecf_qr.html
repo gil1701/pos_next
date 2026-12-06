@@ -1,0 +1,11 @@
+<!-- POS Next DGII receipt QR -->
+{%- set ecf_qr = get_pos_invoice_ecf_qr(doc.name) -%}
+{%- if ecf_qr -%}
+<div style="text-align: center; page-break-inside: avoid; margin-top: 5mm; margin-bottom: 20mm;">
+	<div style="display: inline-block; padding: 3mm; background: #fff;">
+		<img src="{{ ecf_qr.qr_data_uri|e }}" alt="Código QR de consulta DGII" style="display: block; width: 22mm; height: 22mm; object-fit: contain;">
+	</div>
+	<div style="font-size: 9px;"><strong>Código de seguridad:</strong> {{ ecf_qr.security_code|e }}</div>
+	<div style="font-size: 9px;"><strong>Fecha de firma digital:</strong> {{ ecf_qr.signature_datetime|e }}</div>
+</div>
+{%- endif -%}

@@ -1,0 +1,81 @@
+{
+ "actions": [],
+ "autoname": "field:tax_id",
+ "creation": "2026-12-01 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "tax_id",
+  "legal_name",
+  "trade_name",
+  "status",
+  "economic_activity",
+  "business_start_date",
+  "regime"
+ ],
+ "fields": [
+  {
+   "fieldname": "tax_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "RNC o Cédula",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "legal_name",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Nombre o razón social",
+   "reqd": 1
+  },
+  {
+   "fieldname": "trade_name",
+   "fieldtype": "Data",
+   "label": "Nombre comercial"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Estado DGII",
+   "reqd": 1
+  },
+  {
+   "fieldname": "economic_activity",
+   "fieldtype": "Small Text",
+   "label": "Actividad económica"
+  },
+  {
+   "fieldname": "regime",
+   "fieldtype": "Data",
+   "label": "Régimen tributario"
+  },
+  {
+   "fieldname": "business_start_date",
+   "fieldtype": "Data",
+   "label": "Fecha de inicio de operaciones"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "POS Next",
+ "name": "POS DGII Taxpayer",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "search_fields": "legal_name,trade_name,tax_id",
+ "title_field": "legal_name",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

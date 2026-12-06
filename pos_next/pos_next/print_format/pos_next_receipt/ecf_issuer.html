@@ -1,0 +1,7 @@
+{%- if doc.dgii_ecf_type -%}
+<!-- POS Next DGII issuer RNC -->
+{%- set issuer_tax_id = get_pos_invoice_issuer_tax_id(doc.name) -%}
+{%- if issuer_tax_id -%}
+<div class="text-center" style="font-size: 11px; margin-bottom: 4px;"><b>RNC emisor:</b> {{ issuer_tax_id|e }}</div>
+{%- endif -%}
+{%- endif -%}
