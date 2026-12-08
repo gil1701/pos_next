@@ -1926,11 +1926,29 @@ async function handleOfflineInvoicesSynced() {
 }
 window.addEventListener("offlineInvoicesSynced", handleOfflineInvoicesSynced);
 
+/** Refresh cached products and their stock after network connectivity returns. */
+async function handleConnectivityRestored() {
+	const profile = shiftStore.profileName;
+	if (!profile || offlineStore.isOffline) return;
+
+	try {
+		await itemStore.loadAllItems(profile, true);
+		await itemStore.refreshBatchSerialCache();
+		if (itemStore.searchTerm?.trim()) {
+			await itemStore.searchItems(itemStore.searchTerm);
+		}
+	} catch (error) {
+		log.error("Failed to refresh POS catalog after reconnecting:", error);
+	}
+}
+window.addEventListener("posConnectivityRestored", handleConnectivityRestored);
+
 // Cleanup event listeners on unmount
 onUnmounted(() => {
 	window.removeEventListener("stockSyncComplete", handleStockSyncComplete);
 	window.removeEventListener("stockSyncError", handleStockSyncError);
 	window.removeEventListener("offlineInvoicesSynced", handleOfflineInvoicesSynced);
+	window.removeEventListener("posConnectivityRestored", handleConnectivityRestored);
 });
 
 // Handlers

@@ -617,6 +617,17 @@
 							>
 								{{ Object.values(item.attributes).join(" / ") }}
 							</p>
+							<button
+								type="button"
+								class="self-start mt-1 text-xs font-medium text-pos-action hover:underline pos-focus rounded"
+								@touchstart.stop
+								@touchend.stop
+								@click.stop="openItemDescription(item)"
+								@keydown.enter.stop
+								@keydown.space.stop
+							>
+								{{ __("View description") }}
+							</button>
 							<div
 								class="mt-auto pt-1 flex items-center justify-between gap-1 min-h-target"
 							>
@@ -870,6 +881,17 @@
 								>
 									{{ Object.values(item.attributes).join(" / ") }}
 								</div>
+								<button
+									type="button"
+									class="mt-1 inline-flex min-h-[32px] items-center text-xs font-medium text-pos-action hover:underline pos-focus rounded"
+									@touchstart.stop
+									@touchend.stop
+									@click.stop="openItemDescription(item)"
+									@keydown.enter.stop
+									@keydown.space.stop
+								>
+									{{ __("View description") }}
+								</button>
 							</td>
 							<td
 								v-if="settingsStore.displayItemCode"
@@ -1011,10 +1033,16 @@
 		:uom="warehouseDialogItem.uom"
 		:company="warehouseDialogItem.company"
 	/>
+	<ItemDescriptionDialog
+		v-model="showItemDescription"
+		:item="descriptionDialogItem"
+		@add-item="addDescribedItem"
+	/>
 </template>
 
 <script setup>
 import LazyImage from "@/components/common/LazyImage.vue";
+import ItemDescriptionDialog from "@/components/sale/ItemDescriptionDialog.vue";
 import ItemsPagination from "@/components/sale/ItemsPagination.vue";
 import WarehouseAvailabilityDialog from "@/components/sale/WarehouseAvailabilityDialog.vue";
 import { useItemSearchStore } from "@/stores/itemSearch";
@@ -1118,6 +1146,8 @@ const skipPageReset = ref(false); // Skip page reset when navigating via paginat
 // Warehouse availability dialog state
 const showWarehouseDialog = ref(false);
 const warehouseDialogItem = ref(null);
+const showItemDescription = ref(false);
+const descriptionDialogItem = ref(null);
 
 // Infinite scroll refs
 const gridScrollContainer = ref(null);
@@ -1429,6 +1459,17 @@ function selectItem(item, autoAdd = false) {
 function handleItemClick(itemCode) {
 	const item = filteredItems.value.find((i) => i.item_code === itemCode);
 	selectItem(item);
+}
+
+function openItemDescription(item) {
+	descriptionDialogItem.value = item;
+	showItemDescription.value = true;
+}
+
+function addDescribedItem(item) {
+	if (selectItem(item)) {
+		showItemDescription.value = false;
+	}
 }
 
 function isOutOfStock(item) {

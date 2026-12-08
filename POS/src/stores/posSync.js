@@ -82,22 +82,26 @@ export const usePOSSyncStore = defineStore("posSync", () => {
 	 */
 	offlineState.subscribe(async (state) => {
 		const nowOffline = state.isOffline;
+		const wasPreviouslyOffline = wasOffline;
+		wasOffline = nowOffline;
 
 		// Update reactive state
 		isOffline.value = nowOffline;
 		connectionQuality.value = state.quality || offlineState.getConnectionQuality();
 
 		// Auto-sync when transitioning from offline to online
-		if (wasOffline && !nowOffline) {
+		if (wasPreviouslyOffline && !nowOffline) {
 			log.info("Transition to online detected, auto-syncing pending invoices/expenses");
 			try {
 				await syncPending();
 			} catch (error) {
 				log.error("Auto-sync failed on reconnection", error);
+			} finally {
+				if (typeof window !== "undefined") {
+					window.dispatchEvent(new CustomEvent("posConnectivityRestored"));
+				}
 			}
 		}
-
-		wasOffline = nowOffline;
 	});
 
 	// =========================================================================
