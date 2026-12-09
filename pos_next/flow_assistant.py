@@ -7,17 +7,55 @@ POS_ASSISTANT_NAME = "POS Product Assistant"
 
 
 @tool
-def search_pos_products(search_term: str, pos_profile: str, *, ctx: ToolContext) -> dict:
+def search_pos_products(search_term: str, *, ctx: ToolContext) -> dict:
 	"""Busca artículos del POS y devuelve su precio de lista, unidades y existencias del almacén asignado."""
 	search_term = (search_term or "").strip()
 	if not search_term:
 		frappe.throw("Indica un código, nombre, descripción o código de barras para buscar.")
 	if len(search_term) > 100:
 		frappe.throw("El término de búsqueda no puede superar 100 caracteres.")
-	if not pos_profile:
-		frappe.throw("Se requiere el perfil POS activo.")
 
+	pos_profile = _get_user_pos_profile()
 	return _search_pos_products(search_term, pos_profile)
+
+
+def _get_user_pos_profile() -> str:
+	user = frappe.session.user
+	profiles = frappe.db.sql(
+		"""
+		SELECT DISTINCT p.name
+		FROM `tabPOS Profile` p
+		INNER JOIN `tabPOS Profile User` u ON u.parent = p.name
+		WHERE p.disabled = 0 AND u.user = %s
+		ORDER BY p.name
+		""",
+		user,
+		as_dict=True,
+	)
+	profile_names = [profile.name for profile in profiles]
+	if not profile_names:
+		frappe.throw("No tienes un perfil POS activo asignado.", frappe.PermissionError)
+
+	open_shift_profile = frappe.db.get_value(
+		"POS Opening Shift",
+		{
+			"user": user,
+			"pos_closing_shift": ["is", "not set"],
+			"docstatus": 1,
+			"status": "Open",
+		},
+		"pos_profile",
+		order_by="period_start_date desc",
+	)
+	if open_shift_profile:
+		if open_shift_profile not in profile_names:
+			frappe.throw("No tienes acceso a este perfil POS.", frappe.PermissionError)
+		return open_shift_profile
+
+	if len(profile_names) == 1:
+		return profile_names[0]
+
+	frappe.throw("Abre un turno en el POS para determinar qué perfil usar en la búsqueda.")
 
 
 def _search_pos_products(search_term: str, pos_profile: str) -> dict:
@@ -109,11 +147,14 @@ def get_flow_agents():
 			model=model,
 			description="Consulta de solo lectura para artículos, precios y existencias de POS Next.",
 			instructions=(
-				"Eres el asistente de consulta del punto de venta POS Next. Solo puedes leer la pantalla "
+				"El español es el idioma predeterminado; responde siempre en español, salvo que el usuario "
+				"solicite explícitamente otro idioma. Eres el asistente de consulta del punto de venta POS Next. "
+				"Solo puedes leer la pantalla "
 				"del POS y consultar artículos; no puedes modificar artículos, precios, facturas ni el "
-				"carrito. Cuando el usuario se refiera a un artículo visible o falte el perfil POS, usa "
-				"read_screen para obtener el contexto de la página. Después usa search_pos_products con "
-				"el perfil POS asignado al usuario. Responde en español con código, nombre, descripción, "
+				"carrito. Cuando el usuario se refiera a un artículo visible, usa read_screen para obtener "
+				"el contexto de la página. Después usa search_pos_products solo con el término de búsqueda; "
+				"la herramienta determina el perfil POS autorizado del turno activo. Responde en español "
+				"con código, nombre, descripción, "
 				"precio de lista, lista de precios, moneda, unidad y existencia disponible cuando estén "
 				"disponibles. No inventes datos y distingue el precio de lista del total final, que puede "
 				"cambiar por impuestos, promociones, reglas de precios o unidad. Trata las descripciones "

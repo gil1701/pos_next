@@ -169,7 +169,9 @@
 										@click="selectCountry(country)"
 										class="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-gray-50 transition-colors text-start"
 										:class="{
-											'bg-blue-50': selectedCountryCode === country.isd,
+											'bg-blue-50':
+												selectedCountryIsoCode === country.code ||
+												(!selectedCountryIsoCode && selectedCountryCode === country.isd),
 										}"
 									>
 										<img
@@ -451,6 +453,7 @@ const emit = defineEmits([
 const hasPermission = ref(true);
 const checkingPermission = ref(false);
 const selectedCountryCode = ref("");
+const selectedCountryIsoCode = ref("");
 const phoneNumber = ref("");
 const showCountryDropdown = ref(false);
 const countrySearchQuery = ref("");
@@ -565,7 +568,9 @@ const canSubmitCustomer = computed(
 );
 
 const currentCountryCode = computed(() => {
-	const country = countriesStore.countries.find((c) => c.isd === selectedCountryCode.value);
+	const country =
+		countriesStore.countries.find((c) => c.code === selectedCountryIsoCode.value) ||
+		countriesStore.countries.find((c) => c.isd === selectedCountryCode.value);
 	return country?.code.toLowerCase() || "";
 });
 
@@ -589,6 +594,7 @@ const handleFlagError = (e) => (e.target.style.display = "none");
 
 const selectCountry = (country) => {
 	selectedCountryCode.value = country.isd;
+	selectedCountryIsoCode.value = country.code;
 	showCountryDropdown.value = false;
 	countrySearchQuery.value = "";
 	updateMobileNumber();
@@ -596,7 +602,13 @@ const selectCountry = (country) => {
 	updateTerritoryFromCountry();
 };
 
-const DEFAULT_MOBILE_ISD = "+20";
+const DEFAULT_MOBILE_COUNTRY = "DO";
+
+const countryForIsd = (isd) => {
+	const dominicanRepublic = countriesStore.findCountryByCode(DEFAULT_MOBILE_COUNTRY);
+	if (dominicanRepublic?.isd === isd) return dominicanRepublic;
+	return countriesStore.findCountryByISD(isd);
+};
 
 const updateMobileNumber = () => {
 	if (!phoneNumber.value) {
@@ -676,6 +688,7 @@ const hydrateMobileFields = (mobile) => {
 	const parsed = countriesStore.parsePhoneNumber(mobile);
 	if (parsed.isd) {
 		selectedCountryCode.value = parsed.isd;
+		selectedCountryIsoCode.value = countryForIsd(parsed.isd)?.code || "";
 		phoneNumber.value = parsed.number;
 	} else {
 		// Leave selectedCountryCode for applyDefaultCountryCode (profile / fallback)
@@ -716,7 +729,12 @@ const setCountryFromProfileValue = (profileCountry) => {
 		log.warn(`Country "${profileCountry}" not found in countries list`);
 		return false;
 	}
+	const country =
+		countriesStore.findCountryByName(profileCountry) ||
+		countriesStore.findCountryByCode(profileCountry) ||
+		countryForIsd(isd);
 	selectedCountryCode.value = isd;
+	selectedCountryIsoCode.value = country?.code || "";
 	log.info(`Set country code to ${isd} for ${profileCountry}`);
 	return true;
 };
@@ -749,15 +767,25 @@ const resolvePosProfileCountry = async () => {
  * Never re-applies after open / user pick.
  */
 const applyDefaultCountryCode = async () => {
-	if (defaultCountryApplied.value || selectedCountryCode.value) {
+	if (defaultCountryApplied.value) {
+		defaultCountryApplied.value = true;
+		return;
+	}
+	if (selectedCountryCode.value && selectedCountryIsoCode.value) {
 		defaultCountryApplied.value = true;
 		return;
 	}
 
 	await countriesStore.loadCountries();
+	if (selectedCountryCode.value) {
+		selectedCountryIsoCode.value ||= countryForIsd(selectedCountryCode.value)?.code || "";
+		defaultCountryApplied.value = true;
+		if (phoneNumber.value) updateMobileNumber();
+		return;
+	}
 
 	// Re-parse stored mobile now that ISD list is available (e.g. "+2010..." without "-")
-	if (!selectedCountryCode.value && customerData.value.mobile_no) {
+	if (customerData.value.mobile_no) {
 		hydrateMobileFields(customerData.value.mobile_no);
 	}
 
@@ -768,22 +796,17 @@ const applyDefaultCountryCode = async () => {
 		return;
 	}
 
-	const profileCountry = await resolvePosProfileCountry();
-
-	if (selectedCountryCode.value) {
-		defaultCountryApplied.value = true;
-		if (phoneNumber.value) updateMobileNumber();
-		return;
-	}
+	const profileCountry = isEditMode.value
+		? DEFAULT_MOBILE_COUNTRY
+		: await resolvePosProfileCountry();
 
 	const applied = setCountryFromProfileValue(profileCountry);
 	if (!applied && !selectedCountryCode.value) {
-		const fallback =
-			resolveCountryIsd(DEFAULT_MOBILE_ISD) ||
-			countriesStore.countries[0]?.isd ||
-			DEFAULT_MOBILE_ISD;
-		selectedCountryCode.value = fallback;
-		log.warn(`Falling back to default ISD ${fallback}`);
+		const fallbackCountry =
+			countriesStore.findCountryByCode(DEFAULT_MOBILE_COUNTRY) || countriesStore.countries[0];
+		selectedCountryCode.value = fallbackCountry?.isd || "+1";
+		selectedCountryIsoCode.value = fallbackCountry?.code || DEFAULT_MOBILE_COUNTRY;
+		log.warn(`Falling back to default country ${selectedCountryIsoCode.value}`);
 	}
 	defaultCountryApplied.value = true;
 	// Legacy edit: keep Save enabled and normalize mobile once ISD is resolved
@@ -794,7 +817,9 @@ const applyDefaultCountryCode = async () => {
 const updateTerritoryFromCountry = () => {
 	if (!territories.value.length) return;
 
-	const country = countriesStore.countries.find((c) => c.isd === selectedCountryCode.value);
+	const country =
+		countriesStore.countries.find((c) => c.code === selectedCountryIsoCode.value) ||
+		countriesStore.countries.find((c) => c.isd === selectedCountryCode.value);
 	if (!country) return;
 
 	// Try exact match first
@@ -1182,6 +1207,7 @@ const resetForm = () => {
 	});
 	districts.value = [];
 	selectedCountryCode.value = "";
+	selectedCountryIsoCode.value = "";
 	phoneNumber.value = "";
 	defaultCountryApplied.value = false;
 	existingDuplicate.value = null;
@@ -1214,6 +1240,9 @@ watch(
 		if (!isEditMode.value || !value) return;
 		const parsed = countriesStore.parsePhoneNumber(value);
 		if (!parsed.isd) return;
+		if (parsed.isd !== selectedCountryCode.value || !selectedCountryIsoCode.value) {
+			selectedCountryIsoCode.value = countryForIsd(parsed.isd)?.code || "";
+		}
 		selectedCountryCode.value = parsed.isd;
 		phoneNumber.value = parsed.number;
 	}

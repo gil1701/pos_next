@@ -13,6 +13,7 @@ const handleError = vi.fn((error, fallback) => {
 });
 const canCreateCustomer = vi.fn(async () => true);
 const resourceConfigs = [];
+const posShiftState = vi.hoisted(() => ({ country: "Iraq" }));
 
 vi.mock("frappe-ui", () => ({
 	Button: {
@@ -51,14 +52,27 @@ vi.mock("@/composables/useToast", () => ({
 }));
 
 vi.mock("@/stores/countries", () => ({
-	useCountriesStore: () => ({
-		countries: [{ isd: "+964", name: "Iraq", code: "IQ" }],
-		countryNameToISDMap: { Iraq: "+964" },
-		parsePhoneNumber: () => ({ isd: "+964", number: "7754539344" }),
-		findCountryByCode: () => ({ isd: "+964", name: "Iraq", code: "IQ" }),
-		findCountryByISD: () => ({ isd: "+964", name: "Iraq", code: "IQ" }),
-		loadCountries: vi.fn(async () => {}),
-	}),
+	useCountriesStore: () => {
+		const countries = [
+			{ isd: "+1", name: "Canada", code: "CA" },
+			{ isd: "+1", name: "Dominican Republic", code: "DO" },
+			{ isd: "+964", name: "Iraq", code: "IQ" },
+		];
+		return {
+			countries,
+			countryNameToISDMap: { Iraq: "+964", "Dominican Republic": "+1" },
+			parsePhoneNumber: (value) => {
+				const [isd, ...number] = String(value || "").split("-");
+				return isd.startsWith("+")
+					? { isd, number: number.join("-") }
+					: { isd: "", number: value || "" };
+			},
+			findCountryByCode: (code) => countries.find((country) => country.code === code) || null,
+			findCountryByName: (name) => countries.find((country) => country.name === name) || null,
+			findCountryByISD: (isd) => countries.find((country) => country.isd === isd) || null,
+			loadCountries: vi.fn(async () => {}),
+		};
+	},
 }));
 
 const posSettings = {
@@ -72,13 +86,13 @@ vi.mock("@/stores/posSettings", () => ({
 
 vi.mock("@/stores/posShift", () => ({
 	usePOSShiftStore: () => ({
-		currentProfile: { country: "Iraq" },
+		currentProfile: { country: posShiftState.country },
 	}),
 }));
 
 vi.mock("@/stores/bootstrap", () => ({
 	useBootstrapStore: () => ({
-		getPreloadedPOSProfile: () => ({ country: "Iraq" }),
+		getPreloadedPOSProfile: () => ({ country: posShiftState.country }),
 	}),
 }));
 
@@ -240,6 +254,7 @@ describe("CreateCustomerDialog edit mode", () => {
 		canCreateCustomer.mockResolvedValue(true);
 		posSettings.customerEmailVerificationEnabled = false;
 		posSettings.miraayaInstalled = true;
+		posShiftState.country = "Iraq";
 	});
 
 	afterEach(() => {
@@ -261,6 +276,51 @@ describe("CreateCustomerDialog edit mode", () => {
 		expect(wrapper.text()).toContain("Save Changes");
 		expect(wrapper.text()).not.toContain("Create Customer");
 		expect(wrapper.text()).not.toContain("Create New Customer");
+		wrapper.unmount();
+	});
+
+	it("shows the Dominican Republic flag for an existing +1 number", async () => {
+		const wrapper = mountEditor(
+			{ ...editCustomer, mobile_no: "+1-8095551234" },
+			{ modelValue: false }
+		);
+		await wrapper.setProps({ modelValue: true });
+		await flushPromises();
+
+		expect(wrapper.find('img[src*="/do.png"]').exists()).toBe(true);
+		expect(wrapper.find('img[src*="/ca.png"]').exists()).toBe(false);
+		wrapper.unmount();
+	});
+
+	it("allows selecting another country that shares the +1 calling code", async () => {
+		const wrapper = mountEditor(
+			{ ...editCustomer, mobile_no: "+1-8095551234" },
+			{ modelValue: false }
+		);
+		await wrapper.setProps({ modelValue: true });
+		await flushPromises();
+
+		const countryToggle = wrapper
+			.findAll("button")
+			.find((button) => button.text().includes("+1"));
+		await countryToggle.trigger("click");
+		const canadaOption = wrapper
+			.findAll("button")
+			.find((button) => button.text().includes("Canada"));
+		await canadaOption.trigger("click");
+
+		expect(wrapper.find('img[src*="/ca.png"]').exists()).toBe(true);
+		wrapper.unmount();
+	});
+
+	it("defaults an edited customer without a phone number to Dominican Republic", async () => {
+		posShiftState.country = "";
+		const wrapper = mountEditor({ ...editCustomer, mobile_no: "" }, { modelValue: false });
+		await wrapper.setProps({ modelValue: true });
+		await flushPromises();
+
+		expect(wrapper.find('img[src*="/do.png"]').exists()).toBe(true);
+		expect(wrapper.find('button').text()).toContain("+1");
 		wrapper.unmount();
 	});
 
