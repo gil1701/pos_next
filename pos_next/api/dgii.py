@@ -96,16 +96,36 @@ def _available_sequences(company, ecf_types=ECF_TYPES):
 
 
 def _registry_summary():
+	registry_exists = _has_doctype(REGISTRY_DOCTYPE)
 	if not _has_doctype(TAXPAYER_DOCTYPE):
-		return {"available": False, "record_count": 0, "imported_at": None}
-	record_count = frappe.db.count(TAXPAYER_DOCTYPE)
+		return {
+			"available": False,
+			"record_count": 0,
+			"imported_at": None,
+			"download_status": frappe.db.get_single_value(REGISTRY_DOCTYPE, "download_status")
+			if registry_exists
+			else "Not started",
+		}
+	record_count = (
+		cint(frappe.db.get_single_value(REGISTRY_DOCTYPE, "record_count") or 0)
+		if registry_exists
+		else 0
+	)
 	return {
 		"available": record_count > 0,
 		"record_count": record_count,
 		"imported_at": frappe.db.get_single_value(REGISTRY_DOCTYPE, "imported_at")
-		if _has_doctype(REGISTRY_DOCTYPE)
+		if registry_exists
 		else None,
+		"download_status": frappe.db.get_single_value(REGISTRY_DOCTYPE, "download_status")
+		if registry_exists
+		else "Not started",
 	}
+
+
+def _can_update_registry():
+	user = getattr(getattr(frappe, "session", None), "user", "Guest")
+	return user != "Guest" and frappe.has_permission("Sales Invoice", "create")
 
 
 def _requires_tax_id(ecf_type, grand_total):
@@ -131,6 +151,7 @@ def get_pos_ecf_config(company=None, pos_profile=None):
 			"ready": False,
 			"available_types": [],
 			"registry": _registry_summary(),
+			"can_update_registry": _can_update_registry(),
 		}
 
 	settings_available = bool(company and frappe.db.exists("ECF Settings", company))
@@ -143,6 +164,7 @@ def get_pos_ecf_config(company=None, pos_profile=None):
 		"available_types": available_types,
 		"settings_available": settings_available,
 		"registry": registry,
+		"can_update_registry": _can_update_registry(),
 	}
 
 

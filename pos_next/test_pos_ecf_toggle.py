@@ -191,6 +191,47 @@ class TestPosEcfToggle(unittest.TestCase):
 		self.assertEqual(config["available_types"], [])
 		sequences.assert_not_called()
 
+	def test_registry_summary_uses_persisted_record_count(self):
+		fake_frappe = SimpleNamespace(
+			db=SimpleNamespace(
+				count=Mock(return_value=801636),
+				get_single_value=Mock(side_effect=[801636, "2026-12-09 00:00:00", "Updated"]),
+			),
+		)
+
+		with (
+			patch.object(dgii, "frappe", fake_frappe),
+			patch.object(dgii, "_has_doctype", return_value=True),
+		):
+			registry = dgii._registry_summary()
+
+		self.assertTrue(registry["available"])
+		self.assertEqual(registry["record_count"], 801636)
+		self.assertEqual(registry["imported_at"], "2026-12-09 00:00:00")
+		self.assertEqual(registry["download_status"], "Updated")
+		fake_frappe.db.count.assert_not_called()
+
+	def test_registry_update_action_is_exposed_to_pos_invoice_creators(self):
+		for user, can_create_invoice in (("Cashier", True), ("Guest", False)):
+			with self.subTest(user=user):
+				fake_frappe = SimpleNamespace(
+					session=SimpleNamespace(user=user),
+					has_permission=Mock(return_value=can_create_invoice),
+				)
+				with (
+					patch.object(dgii, "frappe", fake_frappe),
+					patch.object(dgii, "_ecf_fields_available", return_value=False),
+					patch.object(dgii, "is_pos_ecf_enabled", return_value=False),
+					patch.object(dgii, "_registry_summary", return_value={"available": False}),
+				):
+					config = dgii.get_pos_ecf_config()
+
+				self.assertEqual(config["can_update_registry"], can_create_invoice)
+				if user == "Guest":
+					fake_frappe.has_permission.assert_not_called()
+				else:
+					fake_frappe.has_permission.assert_called_once_with("Sales Invoice", "create")
+
 	def test_electronic_invoicing_setting_defaults_on_for_existing_sites(self):
 		settings_path = (
 			Path(__file__).parent

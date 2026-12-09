@@ -46,11 +46,12 @@ def after_install():
 		if frappe.db.exists("DocType", "POS DGII Registry") and frappe.db.get_single_value(
 			"POS DGII Registry", "automatic_updates"
 		):
-			frappe.db.set_single_value("POS DGII Registry", "download_status", "Queued")
 			frappe.enqueue(
-				"pos_next.dgii_registry_sync.download_and_import_dgii_registry",
+				"pos_next.dgii_registry_sync.schedule_dgii_registry_update",
 				queue="long",
 				enqueue_after_commit=True,
+				job_id="pos_next_dgii_registry_schedule",
+				deduplicate=True,
 			)
 		frappe.db.commit()
 
@@ -96,6 +97,8 @@ def after_migrate():
 			"pos_next.dgii_registry_sync.schedule_dgii_registry_update",
 			queue="long",
 			enqueue_after_commit=True,
+			job_id="pos_next_dgii_registry_schedule",
+			deduplicate=True,
 		)
 		frappe.db.commit()
 

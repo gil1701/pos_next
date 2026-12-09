@@ -127,28 +127,19 @@
 						>
 							{{ __("The official DGII taxpayer list has not been imported.") }}
 						</p>
-
-						<div v-if="requiresDgiiTaxpayer" class="mt-2">
-							<label class="block text-[11px] font-medium text-indigo-800 mb-1">
-								{{ __("Customer RNC/Cédula") }}
-							</label>
-							<div class="flex gap-1.5">
-								<input
-									v-model="dgiiTaxId"
-									@input="dgiiLookupResult = null"
-									inputmode="numeric"
-									maxlength="13"
-									:placeholder="__('Enter RNC or Cédula')"
-									class="min-w-0 flex-1 h-8 border border-indigo-300 rounded-lg px-2 text-sm bg-white"
-								/>
-								<button
-									@click="lookupDgiiTaxpayer"
-									:disabled="dgiiLookupLoading || isOffline"
-									class="shrink-0 h-8 px-2 rounded-lg text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300"
-								>
-									{{ dgiiLookupLoading ? __("Searching...") : __("Search DGII list") }}
-								</button>
-							</div>
+						<DgiiRegistryActions
+							v-model:tax-id="dgiiTaxId"
+							:requires-taxpayer="requiresDgiiTaxpayer"
+							:can-update-registry="Boolean(dgiiEcfConfig.can_update_registry)"
+							:registry-available="Boolean(dgiiEcfConfig.registry?.available)"
+							:lookup-loading="dgiiLookupLoading"
+							:lookup-disabled="isOffline"
+							:update-loading="dgiiRegistryUpdateLoading"
+							:update-disabled="isOffline || !dgiiEcfConfig.can_update_registry"
+							@tax-id-input="dgiiLookupResult = null"
+							@lookup="lookupDgiiTaxpayer"
+							@update="updateDgiiRegistry"
+						>
 							<p
 								v-if="isDgiiTaxpayerVerified"
 								class="text-[11px] text-green-700 mt-1"
@@ -167,7 +158,7 @@
 							>
 								{{ __("No active taxpayer was found for this RNC/Cédula.") }}
 							</p>
-						</div>
+						</DgiiRegistryActions>
 					</div>
 
 					<!-- Sales Person Selection (Compact) -->
@@ -2205,6 +2196,7 @@ import { useLongPress } from "@/composables/useLongPress"
 import { usePaymentNumpad } from "@/composables/usePaymentNumpad"
 import { useResponsivePayment } from "@/composables/useResponsivePayment"
 import { useQuickAmounts } from "@/composables/useQuickAmounts"
+import DgiiRegistryActions from "./DgiiRegistryActions.vue"
 
 const log = logger.create("PaymentDialog")
 const settingsStore = usePOSSettingsStore()
@@ -2347,6 +2339,7 @@ const isSalesOrder = computed(() => props.targetDoctype === "Sales Order")
 const dgiiEcfConfig = ref(null)
 const dgiiConfigLoaded = ref(false)
 const dgiiLookupLoading = ref(false)
+const dgiiRegistryUpdateLoading = ref(false)
 const dgiiEcfType = ref("32")
 const dgiiEcf44TaxAdjustment = ref("zero")
 const dgiiTaxId = ref("")
@@ -2405,6 +2398,23 @@ async function loadDgiiEcfConfig() {
 		dgiiEcfConfig.value = cachedConfig || { enabled: false }
 	} finally {
 		dgiiConfigLoaded.value = true
+	}
+}
+
+async function updateDgiiRegistry() {
+	if (!dgiiEcfConfig.value?.can_update_registry || dgiiRegistryUpdateLoading.value) return false
+	dgiiRegistryUpdateLoading.value = true
+	try {
+		const response = await call("pos_next.dgii_registry_sync.start_dgii_registry_update")
+		const result = response?.message || response || {}
+		showInfo(result.message || __("DGII download queued."))
+		await loadDgiiEcfConfig()
+		return true
+	} catch (error) {
+		showWarning(error.message || __("Unable to start DGII registry update."))
+		return false
+	} finally {
+		dgiiRegistryUpdateLoading.value = false
 	}
 }
 

@@ -40,6 +40,8 @@ declare global {
     __: typeof translate
     /** Current translation dictionary */
     translatedMessages?: Messages
+    /** Locale of the currently applied translation dictionary */
+    translatedLocale?: string
     /** Language switcher function */
     $changeLanguage?: typeof changeLanguage
   }
@@ -123,9 +125,14 @@ export const __ = translate
 export const getPreferredLocale = (): string | null => {
   if (typeof window === "undefined") return null
 
+  const normalizeLocale = (locale?: string | null) => {
+    const language = locale?.trim().toLowerCase().replace(/_/g, "-").split("-")[0]
+    return language === "en" || language === "es" ? language : null
+  }
+
   return (
-    window.localStorage?.getItem("pos_next_language")?.toLowerCase() ||
-    (window as any)?.frappe?.boot?.lang?.toLowerCase() ||
+    normalizeLocale(window.localStorage?.getItem("pos_next_language")) ||
+    normalizeLocale((window as any)?.frappe?.boot?.lang) ||
     null
   )
 }
@@ -144,8 +151,9 @@ async function init() {
  * Applies new translations and triggers reactivity update.
  * @param messages - New translation dictionary
  */
-function applyMessages(messages: Messages) {
+function applyMessages(messages: Messages, locale: string) {
   window.translatedMessages = messages
+  window.translatedLocale = locale.toLowerCase()
   // Debounce: coalesce rapid calls (cache hit + network refresh)
   // into a single version bump to avoid multiple component remounts
   if (_versionDebounce) clearTimeout(_versionDebounce)
@@ -184,7 +192,7 @@ async function loadLocale(locale: string, options: LoadOptions = {}) {
   if (preferCache) {
     const cached = await translationCache.get(target)
     if (cached?.messages) {
-      applyMessages(cached.messages)
+      applyMessages(cached.messages, target)
       appliedFromCache = true
 
       if (!translationCache.isStale(cached.timestamp) && !forceNetwork) {
@@ -198,7 +206,7 @@ async function loadLocale(locale: string, options: LoadOptions = {}) {
   })
 
   if (entry?.messages) {
-    applyMessages(entry.messages)
+    applyMessages(entry.messages, target)
     return true
   }
 
@@ -218,7 +226,7 @@ function fallbackFetch(locale?: string) {
     params: { lang: target },
     cache: `translations-${target}`,
     auto: true,
-    transform: (messages: Messages) => applyMessages(messages),
+    transform: (messages: Messages) => applyMessages(messages, target),
     onError: () => log.warn(`Failed to load translations for ${target}`),
   })
 }

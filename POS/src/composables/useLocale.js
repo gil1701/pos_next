@@ -74,6 +74,12 @@ function getCachedAllowedLocales() {
  * @returns {Promise<string|null>} Language code or null if fetch fails
  */
 async function fetchLanguageFromServer() {
+	const preferredLocale = getPreferredLocale();
+	if (preferredLocale === "es") {
+		log.info("Using the preferred Spanish POS locale");
+		return preferredLocale;
+	}
+
 	// OPTIMIZATION: Check if bootstrap has preloaded the locale
 	try {
 		const bootstrapStore = useBootstrapStore();
@@ -253,6 +259,14 @@ export function useLocale() {
 				);
 				await changeLocale(serverLocale);
 			}
+		}
+
+		if (
+			typeof window !== "undefined" &&
+			window.translatedLocale !== currentLocale.value &&
+			window.$changeLanguage
+		) {
+			await window.$changeLanguage(currentLocale.value);
 		}
 	}
 

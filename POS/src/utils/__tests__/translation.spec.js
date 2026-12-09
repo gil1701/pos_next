@@ -1,9 +1,21 @@
 /**
  * @vitest-environment node
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { getPreferredLocale } from "../translation";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { translatePrintLabel } from "../printLanguage";
+
+vi.mock("frappe-ui", () => ({ createResource: vi.fn() }));
+
+let getPreferredLocale;
+
+beforeAll(async () => {
+	vi.stubGlobal("localStorage", {
+		getItem: vi.fn(() => null),
+		setItem: vi.fn(),
+		removeItem: vi.fn(),
+	});
+	({ getPreferredLocale } = await import("../translation"));
+});
 
 describe("POS translation locale resolution", () => {
 	afterEach(() => vi.unstubAllGlobals());
@@ -12,6 +24,15 @@ describe("POS translation locale resolution", () => {
 		vi.stubGlobal("window", {
 			localStorage: { getItem: vi.fn(() => "es") },
 			frappe: { boot: { lang: "en" } },
+		});
+
+		expect(getPreferredLocale()).toBe("es");
+	});
+
+	it("normalizes regional Spanish locale codes", () => {
+		vi.stubGlobal("window", {
+			localStorage: { getItem: vi.fn(() => null) },
+			frappe: { boot: { lang: "es-DO" } },
 		});
 
 		expect(getPreferredLocale()).toBe("es");

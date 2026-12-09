@@ -12,8 +12,9 @@ frappe.ui.form.on("POS DGII Registry", {
 			});
 		};
 
+		const registryImported = Number(frm.doc.record_count || 0) > 0;
 		frm.add_custom_button(
-			__("Download latest DGII list"),
+			registryImported ? __("Update DGII list") : __("Download DGII list"),
 			() => callRegistryAction("start_dgii_registry_update", __("DGII download queued.")),
 			__("Actions")
 		);

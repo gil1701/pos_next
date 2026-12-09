@@ -4,8 +4,11 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from pos_next.dgii_registry import should_sync_registry
+from pos_next import dgii_registry_sync
 from pos_next.dgii_registry_sync import download_archive_to_file
 
 
@@ -58,7 +61,68 @@ class TestDGIIRegistrySchedule(unittest.TestCase):
 			)
 		)
 		self.assertFalse(should_sync_registry(now, None, None, 0, "Paused"))
-		self.assertFalse(should_sync_registry(now, None, None, 1, "Downloading"))
+		self.assertFalse(
+			should_sync_registry(now, None, None, 1, "Downloading", active_job=True)
+		)
+
+	def test_recovers_stale_active_status_when_the_queue_job_is_missing(self):
+		now = datetime(2026, 12, 1, 12)
+		for status in ("Queued", "Downloading", "Importing"):
+			with self.subTest(status=status):
+				self.assertTrue(
+					should_sync_registry(
+						now, None, None, 1, status, active_job=False
+					)
+				)
+				self.assertFalse(
+					should_sync_registry(
+						now, None, None, 1, status, active_job=True
+					)
+				)
+
+		self.assertFalse(
+			should_sync_registry(now, None, None, 0, "Queued", active_job=False)
+		)
+		self.assertFalse(
+			should_sync_registry(now, None, None, 1, "Pausing", active_job=False)
+		)
+
+	def test_manual_download_is_allowed_while_automatic_updates_are_paused(self):
+		fake_frappe = SimpleNamespace(only_for=Mock())
+		with (
+			patch.object(dgii_registry_sync, "frappe", fake_frappe),
+			patch.object(dgii_registry_sync, "_can_update_registry", return_value=True, create=True),
+			patch.object(
+				dgii_registry_sync,
+				"_enqueue_dgii_registry_update",
+				return_value={"status": "Queued"},
+			) as enqueue,
+		):
+			result = dgii_registry_sync.start_dgii_registry_update()
+
+		self.assertEqual(result["status"], "Queued")
+		fake_frappe.only_for.assert_not_called()
+		enqueue.assert_called_once_with(force=True)
+
+	def test_manual_download_rejects_users_without_pos_invoice_permission(self):
+		fake_frappe = SimpleNamespace(
+			PermissionError=PermissionError,
+			throw=Mock(side_effect=RuntimeError("permission denied")),
+		)
+		with (
+			patch.object(dgii_registry_sync, "frappe", fake_frappe),
+			patch.object(dgii_registry_sync, "_can_update_registry", return_value=False),
+			patch.object(dgii_registry_sync, "_", side_effect=lambda message: message),
+			patch.object(dgii_registry_sync, "_enqueue_dgii_registry_update") as enqueue,
+			self.assertRaisesRegex(RuntimeError, "permission denied"),
+		):
+			dgii_registry_sync.start_dgii_registry_update()
+
+		fake_frappe.throw.assert_called_once_with(
+			"You do not have permission to update the DGII registry.",
+			PermissionError,
+		)
+		enqueue.assert_not_called()
 
 
 class TestDGIIRegistryDownload(unittest.TestCase):

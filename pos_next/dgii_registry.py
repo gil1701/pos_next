@@ -81,10 +81,14 @@ def is_active_taxpayer_status(value):
 	return normalize_registry_header(value) in {"a", "activo", "activa", "active", "vigente"}
 
 
-def should_sync_registry(now, last_success_at, next_retry_at, automatic_updates, status):
-	"""Return whether the hourly scheduler should queue a registry update."""
-	if not automatic_updates or status in {"Queued", "Downloading", "Importing", "Pausing"}:
+def should_sync_registry(
+	now, last_success_at, next_retry_at, automatic_updates, status, active_job=False
+):
+	"""Return whether the hourly scheduler should queue or recover a registry update."""
+	if not automatic_updates or status == "Pausing":
 		return False
+	if status in {"Queued", "Downloading", "Importing"}:
+		return not active_job
 	if next_retry_at:
 		return now >= next_retry_at
 	return not last_success_at or now - last_success_at >= timedelta(days=1)

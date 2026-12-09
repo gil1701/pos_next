@@ -9,9 +9,11 @@ from urllib.request import Request, urlopen
 import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, get_datetime, now_datetime
+from frappe.utils.background_jobs import is_job_enqueued
 
 from pos_next.api.dgii import (
 	REGISTRY_DOCTYPE,
+	_can_update_registry,
 	_replace_taxpayer_registry,
 )
 from pos_next.dgii_registry import iter_dgii_registry_archive_records, should_sync_registry
@@ -22,6 +24,7 @@ CHUNK_SIZE = 256 * 1024
 MAX_ARCHIVE_SIZE = 1024 * 1024 * 1024
 RETRY_HOURS = 1
 ACTIVE_STATUSES = {"Queued", "Downloading", "Importing", "Pausing"}
+REGISTRY_JOB_ID = "pos_next_dgii_registry_update"
 
 
 class RegistrySyncPaused(Exception):
@@ -39,18 +42,21 @@ def schedule_dgii_registry_update():
 	next_retry = get_datetime(next_retry) if next_retry else None
 	status = frappe.db.get_single_value(REGISTRY_DOCTYPE, "download_status")
 	automatic_updates = cint(frappe.db.get_single_value(REGISTRY_DOCTYPE, "automatic_updates"))
+	active_job = is_job_enqueued(REGISTRY_JOB_ID) if status in ACTIVE_STATUSES else False
 	if should_sync_registry(
-		now_datetime(), last_success, next_retry, automatic_updates, status
+		now_datetime(), last_success, next_retry, automatic_updates, status, active_job
 	):
 		_enqueue_dgii_registry_update()
 
 
 @frappe.whitelist()
 def start_dgii_registry_update():
-	"""Queue an immediate download without changing the administrator's pause setting."""
-	frappe.only_for("System Manager")
-	if not cint(frappe.db.get_single_value(REGISTRY_DOCTYPE, "automatic_updates")):
-		frappe.throw(_("Resume automatic DGII updates before starting a download."))
+	"""Queue an immediate download without enabling recurring automatic updates."""
+	if not _can_update_registry():
+		frappe.throw(
+			_("You do not have permission to update the DGII registry."),
+			frappe.PermissionError,
+		)
 	return _enqueue_dgii_registry_update(force=True)
 
 
@@ -60,9 +66,10 @@ def pause_dgii_registry_updates():
 	frappe.only_for("System Manager")
 	_set_pause_flag(True)
 	status = frappe.db.get_single_value(REGISTRY_DOCTYPE, "download_status")
+	active_job = is_job_enqueued(REGISTRY_JOB_ID)
 	_set_registry_values(
 		automatic_updates=0,
-		download_status="Pausing" if status in ACTIVE_STATUSES else "Paused",
+		download_status="Pausing" if status in ACTIVE_STATUSES and active_job else "Paused",
 		next_retry_at=None,
 	)
 	frappe.db.commit()
@@ -74,7 +81,7 @@ def resume_dgii_registry_updates():
 	"""Resume automatic updates and continue an interrupted HTTP range download."""
 	frappe.only_for("System Manager")
 	status = frappe.db.get_single_value(REGISTRY_DOCTYPE, "download_status")
-	if status in ACTIVE_STATUSES:
+	if status in ACTIVE_STATUSES and is_job_enqueued(REGISTRY_JOB_ID):
 		return {"status": status, "message": _("Wait until the current DGII update has stopped before resuming.")}
 	_set_pause_flag(False)
 	_set_registry_values(automatic_updates=1, next_retry_at=None)
@@ -102,7 +109,7 @@ def get_dgii_registry_sync_status():
 
 def _enqueue_dgii_registry_update(force=False):
 	status = frappe.db.get_single_value(REGISTRY_DOCTYPE, "download_status")
-	if status in ACTIVE_STATUSES:
+	if status in ACTIVE_STATUSES and is_job_enqueued(REGISTRY_JOB_ID):
 		return {"status": status, "message": _("A DGII registry update is already in progress.")}
 	if not force and not cint(frappe.db.get_single_value(REGISTRY_DOCTYPE, "automatic_updates")):
 		return {"status": "Paused", "message": _("Automatic DGII updates are paused.")}
@@ -114,6 +121,8 @@ def _enqueue_dgii_registry_update(force=False):
 		frappe.enqueue(
 			"pos_next.dgii_registry_sync.download_and_import_dgii_registry",
 			queue="long",
+			job_id=REGISTRY_JOB_ID,
+			deduplicate=True,
 		)
 	except Exception as error:
 		_set_retry_state(error)
