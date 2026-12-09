@@ -340,6 +340,33 @@
 						></span>
 					</div>
 
+					<!-- Frappe Flow product assistant -->
+					<button
+						v-if="showFlowAssistant && !isOffline"
+						type="button"
+						:disabled="flowAssistantLoading"
+						:aria-busy="flowAssistantLoading"
+						@click="$emit('flow-click')"
+						class="flex items-center justify-center min-h-target min-w-target rounded-lg text-violet-600 hover:bg-violet-50 active:bg-violet-100 disabled:opacity-60 disabled:cursor-wait touch-manipulation pos-focus"
+						:title="__('Ask POS Assistant')"
+						:aria-label="__('Ask POS Assistant')"
+					>
+						<svg
+							class="w-5 h-5"
+							fill="none"
+							stroke="currentColor"
+							viewBox="0 0 24 24"
+							aria-hidden="true"
+						>
+							<path
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								stroke-width="1.8"
+								d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3zm6 12l.7 2.3L21 18l-2.3.7L18 21l-.7-2.3L15 18l2.3-.7L18 15z"
+							/>
+						</svg>
+					</button>
+
 					<!-- Refresh -->
 					<ActionButton
 						:icon="refreshIcon"
@@ -400,6 +427,7 @@ const appVersion = version;
 const emit = defineEmits([
 	"sync-click",
 	"printer-click",
+	"flow-click",
 	"refresh-click",
 	"menu-click",
 	"logout",
@@ -484,6 +512,14 @@ const props = defineProps({
 		default: false,
 	},
 	qzConnected: {
+		type: Boolean,
+		default: false,
+	},
+	showFlowAssistant: {
+		type: Boolean,
+		default: false,
+	},
+	flowAssistantLoading: {
 		type: Boolean,
 		default: false,
 	},

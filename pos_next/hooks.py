@@ -12,16 +12,19 @@ app_license = "agpl-3.0"
 
 required_apps = ["erpnext"]
 
-# Each item in the list will be shown as an app in the apps page
-# add_to_apps_screen = [
-# 	{
-# 		"name": "pos_next",
-# 		"logo": "/assets/pos_next/logo.png",
-# 		"title": "POS Next",
-# 		"route": "/pos_next",
-# 		"has_permission": "pos_next.api.permission.has_app_permission"
-# 	}
-# ]
+# Register /pos as an app-screen route so Frappe Flow can add its in-page launcher.
+add_to_apps_screen = [
+	{
+		"name": "pos_next",
+		"title": "POS Next",
+		"route": "/pos",
+		"has_permission": "pos_next.api.permission.has_app_permission",
+	}
+]
+
+# Optional Flow extensions; these hooks are consumed by Frappe versions that ship Flow.
+flow_tools = ["pos_next.flow_assistant.search_pos_products"]
+flow_agents = ["pos_next.flow_assistant.get_flow_agents"]
 
 # Includes in <head>
 # ------------------

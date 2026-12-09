@@ -23,8 +23,11 @@
 				:is-refreshing="stockStore.refreshing"
 				:silent-print-enabled="posSettingsStore.silentPrint"
 				:qz-connected="qzConnected"
+				:show-flow-assistant="flowAssistantAvailable"
+				:flow-assistant-loading="flowAssistantOpening"
 				@sync-click="handleSyncClick"
 				@printer-click="openHistoryDialog"
+				@flow-click="handleFlowAssistantClick"
 				@refresh-click="handleRefresh"
 				@clear-cache="handleClearCache"
 				@logout="uiStore.showLogoutDialog = true"
@@ -1161,6 +1164,7 @@ import { qzConnected, connect as qzConnect, disconnect as qzDisconnect } from "@
 
 import { Button, Dialog, createResource } from "frappe-ui";
 import { call } from "@/utils/apiWrapper";
+import { openPOSFlowAssistant } from "@/utils/flowAssistant";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useToast } from "@/composables/useToast";
 
@@ -1216,7 +1220,7 @@ const {
 } = usePOSEvents();
 
 // Initialize toast
-const { showSuccess, showError, showWarning } = useToast();
+const { showSuccess, showError, showWarning, handleError } = useToast();
 
 // Initialize logger
 const log = logger.create("POSSale");
@@ -1268,6 +1272,8 @@ const pendingPaymentAfterCustomer = ref(false);
 const logoutAfterClose = ref(false);
 const editCustomer = ref(null); // Customer being edited (null for create mode)
 const showClearCacheDialog = ref(false);
+const flowAssistantAvailable = ref(false);
+const flowAssistantOpening = ref(false);
 const clearCacheOverlayRef = ref(null);
 
 // Debounce timer for offer reapplication
@@ -1410,8 +1416,45 @@ function handleWindowResize() {
 	updateLayoutBounds();
 }
 
+async function refreshFlowAssistantAvailability() {
+	if (offlineStore.isOffline) {
+		flowAssistantAvailable.value = false;
+		return;
+	}
+
+	try {
+		const response = await call("pos_next.api.flow_assistant.get_flow_assistant_status");
+		flowAssistantAvailable.value = Boolean((response?.message || response)?.available);
+	} catch (error) {
+		flowAssistantAvailable.value = false;
+		log.debug("Frappe Flow assistant is unavailable", error);
+	}
+}
+
+async function handleFlowAssistantClick() {
+	if (flowAssistantOpening.value || offlineStore.isOffline) return;
+	flowAssistantOpening.value = true;
+
+	try {
+		await openPOSFlowAssistant(call, () => window.flow);
+	} catch (error) {
+		log.error("Could not open the POS Flow assistant", error);
+		const flowErrorMessage =
+			error?.message === "Flow launcher is unavailable"
+				? __("Flow launcher is unavailable")
+				: error?.message === "Flow did not return a session id"
+					? __("Flow did not return a session id")
+					: null;
+		if (flowErrorMessage) showError(flowErrorMessage);
+		else handleError(error, __("An error occurred"));
+	} finally {
+		flowAssistantOpening.value = false;
+	}
+}
+
 onMounted(async () => {
 	window.addEventListener("resize", handleWindowResize, { passive: true });
+	refreshFlowAssistantAvailability();
 
 	// Global keyboard shortcuts (F-keys also fire from the search input)
 	// Skip if any dialog is open, the session is locked or the clear-cache overlay is
@@ -1928,6 +1971,7 @@ window.addEventListener("offlineInvoicesSynced", handleOfflineInvoicesSynced);
 
 /** Refresh cached products and their stock after network connectivity returns. */
 async function handleConnectivityRestored() {
+	refreshFlowAssistantAvailability();
 	const profile = shiftStore.profileName;
 	if (!profile || offlineStore.isOffline) return;
 
