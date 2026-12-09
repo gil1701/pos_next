@@ -2854,6 +2854,7 @@ async function handleCustomerUpdated(updatedCustomer) {
 async function handleRefresh() {
 	try {
 		log.info("Manual refresh initiated (items, customers, stock)");
+		const activeSearchTerm = itemStore.searchTerm?.trim();
 
 		// Refresh items, customers, and stock in parallel
 		await Promise.all([
@@ -2864,6 +2865,11 @@ async function handleRefresh() {
 			// Refresh stock from server (preserves reservations internally)
 			stockStore.refresh(null, shiftStore.profileWarehouse),
 		]);
+
+		// Refresh visible search results from the server as well as the browse list.
+		if (activeSearchTerm && !offlineStore.isOffline) {
+			await itemStore.searchItems(activeSearchTerm, true);
+		}
 
 		// Refresh cache stats to update "Last Updated" timestamp
 		const stats = await offlineWorker.getCacheStats();

@@ -1746,7 +1746,7 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 		}
 	}
 
-	async function searchItems(term) {
+	async function searchItems(term, forceServerFetch = false) {
 		// Clear previous debounce timer
 		if (searchDebounceTimer) {
 			clearTimeout(searchDebounceTimer);
@@ -1768,13 +1768,12 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 				const searchLimit = performanceConfig.get("searchBatchSize") || 500;
 
 				try {
-					// CACHE-FIRST STRATEGY:
-					// 1. Search IndexedDB cache first (instant!)
-					// 2. If cache has results, show them immediately
-					// 3. Then search server for fresh results in background
+					// Prefer IndexedDB for normal searches; explicit refreshes skip stale cache.
 
 					log.debug(`Searching cache for: "${term}"`);
-					const cached = await offlineWorker.searchCachedItems(term, searchLimit);
+					const cached = forceServerFetch
+						? []
+						: await offlineWorker.searchCachedItems(term, searchLimit);
 
 					if (cached && cached.length > 0) {
 						// Show cached results immediately (instant!)
@@ -1844,6 +1843,7 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 							resolve([]);
 						}
 					}
+					resolve(searchResults.value || []);
 				} finally {
 					searching.value = false;
 				}
