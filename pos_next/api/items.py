@@ -1231,7 +1231,8 @@ def get_items(
 		else:
 			exclude_variants = not int(include_variants)
 			exclude_templates = False
-		hide_unavailable = getattr(pos_profile_doc, "hide_unavailable_items", 0)
+		# POS listings always hide stock items and bundles with no available quantity.
+		hide_unavailable = True
 		conditions, params, extra_joins = _build_item_base_conditions(
 			pos_profile_doc,
 			item_group,
@@ -1581,7 +1582,7 @@ def get_items_bulk(
 		else:
 			exclude_variants = not int(include_variants)
 			exclude_templates = False
-		hide_unavailable = getattr(pos_profile_doc, "hide_unavailable_items", 0)
+		hide_unavailable = True
 		conditions, params, extra_joins = _build_item_base_conditions(
 			pos_profile_doc,
 			exclude_variants=exclude_variants,
@@ -1757,7 +1758,7 @@ def get_items_count(pos_profile, item_group=None, brand=None, include_variants=0
 		else:
 			exclude_variants = not int(include_variants)
 			exclude_templates = False
-		hide_unavailable = getattr(pos_profile_doc, "hide_unavailable_items", 0)
+		hide_unavailable = True
 		conditions, params, extra_joins = _build_item_base_conditions(
 			pos_profile_doc,
 			item_group,

@@ -410,6 +410,7 @@ import TranslatedHTML from "../common/TranslatedHTML.vue";
 import PickerDialogFooter from "./PickerDialogFooter.vue";
 import { usePickerEnter } from "@/composables/useKeyboardShortcuts";
 import { getDistinctUoms } from "@/utils/itemUoms";
+import { filterAvailableItems } from "@/utils/itemAvailability";
 import { offlineState } from "@/utils/offline/offlineState";
 import { getCachedVariants, cacheItems } from "@/utils/offline/items";
 
@@ -601,7 +602,7 @@ function swatchColor(attributeName, value) {
  * Transform raw variant data into option format for the UI
  */
 function mapVariantsToOptions(variants) {
-	return variants.map((v) => ({
+	return filterAvailableItems(variants).map((v) => ({
 		type: "variant",
 		item_code: v.item_code,
 		label: v.item_name,
@@ -620,7 +621,9 @@ function mapVariantsToOptions(variants) {
 async function loadVariantsFromCache() {
 	try {
 		const cachedVariants = await getCachedVariants(props.item?.item_code);
-		options.value = cachedVariants?.length > 0 ? mapVariantsToOptions(cachedVariants) : [];
+		options.value = cachedVariants?.length > 0
+			? mapVariantsToOptions(cachedVariants)
+			: [];
 	} catch (error) {
 		console.error("Error loading variants from cache:", error);
 		options.value = [];

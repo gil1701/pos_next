@@ -63,11 +63,13 @@ describe("variant picker", () => {
 		actual_qty,
 		rate,
 		stock_uom: "Nos",
+		is_stock_item: 1,
 	});
 	const variants = [
 		variant("BLUE-256", "Blue", "256", 0, 77699),
 		variant("BLUE-512", "Blue", "512", 3, 93899),
 		variant("WHITE-256", "White", "256", 2, 77699),
+		variant("RED-1024", "Red", "1024", 0, 95000),
 	];
 
 	async function openWithVariants() {
@@ -84,12 +86,22 @@ describe("variant picker", () => {
 		expect(state.selectedOption.item_code).toBe("BLUE-512");
 	});
 
+	it("does not show exhausted variants or their attributes", async () => {
+		const state = await openWithVariants();
+		expect(state.options.map((option) => option.item_code)).toEqual([
+			"BLUE-512",
+			"WHITE-256",
+		]);
+		expect(state.variantAttributesMap.Color).not.toContain("Red");
+		expect(state.variantAttributesMap.Storage).not.toContain("1024");
+	});
+
 	it("marks chips that cannot form an in-stock combination with the current pick", async () => {
 		const state = await openWithVariants();
 		expect(state.isChipInStock("Color", "Blue")).toBe(true);
 		expect(state.isChipInStock("Color", "White")).toBe(false);
-		expect(state.isChipInStock("Storage", "256")).toBe(false);
-		expect(state.resolveChip("Storage", "256").item_code).toBe("BLUE-256");
+		expect(state.isChipInStock("Color", "Red")).toBe(false);
+		expect(state.resolveChip("Storage", "256")).toBe(null);
 	});
 
 	it("re-picks the other attributes when a chip has no combination with them", async () => {

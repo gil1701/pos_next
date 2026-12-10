@@ -11,6 +11,7 @@ import { useStockStore } from "./stock";
 import { usePOSSettingsStore } from "./posSettings";
 import { usePOSShiftStore } from "./posShift";
 import { useRealtimePosProfile } from "@/composables/useRealtimePosProfile";
+import { filterAvailableItems } from "@/utils/itemAvailability";
 
 const log = logger.create("ItemSearch");
 
@@ -660,11 +661,12 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 				original_stock: originalStock,
 			};
 		});
+		const availableItems = filterAvailableItems(itemsWithStock);
 
 		// Step 5: Conditional sorting - only sort when user explicitly triggers a sort filter
 		// This optimizes performance by avoiding unnecessary sorting on every render
 		if (sortBy.value) {
-			itemsWithStock.sort((a, b) => {
+			availableItems.sort((a, b) => {
 				let compareResult = 0;
 
 				switch (sortBy.value) {
@@ -720,7 +722,7 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 			});
 		}
 
-		return itemsWithStock;
+		return availableItems;
 	});
 
 	/**
