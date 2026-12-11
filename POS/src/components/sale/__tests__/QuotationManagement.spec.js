@@ -14,7 +14,13 @@ vi.mock("@/utils/apiWrapper", () => ({ call: callMock }))
 vi.mock("@/composables/useToast", () => ({
 	useToast: () => ({ showError: showErrorMock }),
 }))
-vi.mock("@/utils/translation", () => ({ __: (text) => text }))
+vi.mock("@/utils/translation", () => ({
+	__: (text, replacements) =>
+		replacements
+			? text.replace(/\{(\d+)\}/g, (match, key) => replacements[key] ?? match)
+			: text,
+}))
+vi.mock("@/utils/printLanguage", () => ({ getPrintLanguage: () => "es" }))
 vi.mock("frappe-ui", () => ({
 	FeatherIcon: { template: "<i />" },
 }))
@@ -58,6 +64,7 @@ afterEach(() => {
 	for (const wrapper of mountedWrappers.splice(0)) {
 		wrapper.unmount()
 	}
+	vi.restoreAllMocks()
 })
 
 const mountScreen = (props = {}) => {
@@ -82,6 +89,8 @@ describe("QuotationManagement", () => {
 			Promise.resolve(
 				method.endsWith("get_quotation_detail")
 					? quotationDetail
+					: method.endsWith("delete_quotation")
+						? { name: quotationRow.name, status: "Cancelled" }
 					: [quotationRow],
 			),
 		)
@@ -129,6 +138,9 @@ describe("QuotationManagement", () => {
 		expect(
 			dialogElement('[data-testid="quotation-management"]').text(),
 		).toContain("Artículo de prueba")
+		expect(dialogElement('[data-testid="quotation-print"]').text()).toContain(
+			"Print quotation",
+		)
 		expect(dialogElement('[data-testid="quotation-convert"]').exists()).toBe(
 			true,
 		)
@@ -142,6 +154,95 @@ describe("QuotationManagement", () => {
 		expect(
 			dialogElement('[data-testid="quotation-management"]').text(),
 		).toContain("Available quotations")
+	})
+
+	it("opens the selected quotation in Frappe print view", async () => {
+		const printWindow = {}
+		const openSpy = vi.spyOn(window, "open").mockReturnValue(printWindow)
+		mountScreen()
+		await flushPromises()
+
+		await dialogElement('[data-testid="quotation-row-QTN-0001"]').trigger(
+			"click",
+		)
+		await flushPromises()
+		await dialogElement('[data-testid="quotation-print"]').trigger("click")
+
+		const [url, target, features] = openSpy.mock.calls[0]
+		const params = new URL(url, "http://localhost").searchParams
+		expect(url).toContain("/printview?")
+		expect(params.get("doctype")).toBe("Quotation")
+		expect(params.get("name")).toBe("QTN-0001")
+		expect(params.get("_lang")).toBe("es")
+		expect(params.get("trigger_print")).toBe("1")
+		expect(target).toBe("_blank")
+		expect(features).toContain("width=800")
+	})
+
+	it("shows an error when the browser blocks the print window", async () => {
+		vi.spyOn(window, "open").mockReturnValue(null)
+		mountScreen()
+		await flushPromises()
+		await dialogElement('[data-testid="quotation-row-QTN-0001"]').trigger(
+			"click",
+		)
+		await flushPromises()
+
+		await dialogElement('[data-testid="quotation-print"]').trigger("click")
+
+		expect(showErrorMock).toHaveBeenCalledWith(
+			"Allow pop-ups for this site and retry.",
+		)
+	})
+
+	it("does not delete a quotation unless the user confirms", async () => {
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false)
+		mountScreen()
+		await flushPromises()
+		await dialogElement('[data-testid="quotation-row-QTN-0001"]').trigger(
+			"click",
+		)
+		await flushPromises()
+
+		await dialogElement('[data-testid="quotation-delete"]').trigger("click")
+
+		expect(confirmSpy).toHaveBeenCalledWith(
+			"Delete quotation QTN-0001? It will be cancelled and retained in ERPNext for audit.",
+		)
+		expect(callMock).not.toHaveBeenCalledWith(
+			"pos_next.api.quotations.delete_quotation",
+			expect.anything(),
+		)
+	})
+
+	it("deletes a quotation after confirmation and refreshes the list", async () => {
+		vi.spyOn(window, "confirm").mockReturnValue(true)
+		let quotationDeleted = false
+		callMock.mockImplementation((method) => {
+			if (method.endsWith("get_quotation_detail")) return Promise.resolve(quotationDetail)
+			if (method.endsWith("delete_quotation")) {
+				quotationDeleted = true
+				return Promise.resolve({ name: quotationRow.name, status: "Cancelled" })
+			}
+			return Promise.resolve(quotationDeleted ? [] : [quotationRow])
+		})
+		mountScreen()
+		await flushPromises()
+		await dialogElement('[data-testid="quotation-row-QTN-0001"]').trigger(
+			"click",
+		)
+		await flushPromises()
+
+		await dialogElement('[data-testid="quotation-delete"]').trigger("click")
+		await flushPromises()
+
+		expect(callMock).toHaveBeenCalledWith(
+			"pos_next.api.quotations.delete_quotation",
+			{ quotation_name: "QTN-0001", pos_profile: "POS Profile" },
+		)
+		expect(
+			dialogElement('[data-testid="quotation-management"]').text(),
+		).toContain("No available quotations")
 	})
 
 	it("emits the create action and closes from the close button", async () => {

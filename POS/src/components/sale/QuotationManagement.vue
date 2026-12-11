@@ -201,6 +201,28 @@
 					</button>
 					<button
 						type="button"
+						@click="printQuotation"
+						:disabled="isOffline"
+						class="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+						:title="isOffline ? __('Connect to the internet to print a quotation') : __('Print quotation')"
+						data-testid="quotation-print"
+					>
+						<FeatherIcon name="printer" class="h-4 w-4" />
+						{{ __('Print quotation') }}
+					</button>
+					<button
+						type="button"
+						@click="deleteQuotation"
+						:disabled="isOffline || deleting"
+						class="quotation-delete-button inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+						:title="isOffline ? __('Connect to the internet to delete a quotation') : __('Delete quotation')"
+						data-testid="quotation-delete"
+					>
+						<FeatherIcon :name="deleting ? 'loader' : 'trash-2'" :class="['h-4 w-4', deleting ? 'animate-spin' : '']" />
+						{{ __('Delete quotation') }}
+					</button>
+					<button
+						type="button"
 						@click="emit('convert-quotation', selectedQuotation)"
 						:disabled="isOffline || converting"
 						class="quotation-convert-button inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-5 py-2 text-sm font-bold shadow-sm transition-colors disabled:cursor-not-allowed"
@@ -223,6 +245,7 @@ import { useToast } from "@/composables/useToast"
 import { FeatherIcon } from "frappe-ui"
 import { onBeforeUnmount, ref, watch } from "vue"
 import { __ } from "@/utils/translation"
+import { getPrintLanguage } from "@/utils/printLanguage"
 
 const props = defineProps({
 	modelValue: { type: Boolean, default: false },
@@ -242,6 +265,7 @@ const { showError } = useToast()
 const quotations = ref([])
 const selectedQuotation = ref(null)
 const loading = ref(false)
+const deleting = ref(false)
 const search = ref("")
 
 watch(
@@ -320,6 +344,51 @@ function close() {
 		window.removeEventListener("keydown", handleDialogKeydown)
 	}
 	emit("update:modelValue", false)
+}
+
+function printQuotation() {
+	const quotationName = selectedQuotation.value?.name
+	if (!quotationName || props.isOffline) return
+
+	const params = new URLSearchParams({
+		doctype: "Quotation",
+		name: quotationName,
+		_lang: getPrintLanguage(),
+		trigger_print: 1,
+		_t: Date.now(),
+	})
+	const printWindow = window.open(`/printview?${params}`, "_blank", "width=800,height=600")
+	if (!printWindow) showError(__("Allow pop-ups for this site and retry."))
+}
+
+async function deleteQuotation() {
+	const quotationName = selectedQuotation.value?.name
+	if (!quotationName || props.isOffline || deleting.value) return
+	if (
+		!window.confirm(
+			__("Delete quotation {0}? It will be cancelled and retained in ERPNext for audit.", {
+				0: quotationName,
+			}),
+		)
+	) {
+		return
+	}
+
+	deleting.value = true
+	try {
+		await call("pos_next.api.quotations.delete_quotation", {
+			quotation_name: quotationName,
+			pos_profile: props.posProfile,
+		})
+		selectedQuotation.value = null
+		await loadQuotations()
+	} catch (error) {
+		showError(
+			error?.messages?.[0] || error?.message || __("Could not delete quotation"),
+		)
+	} finally {
+		deleting.value = false
+	}
 }
 
 function formatCurrency(amount, currency = props.currency) {
@@ -456,6 +525,22 @@ function formatTime(value) {
 
 .quotation-convert-button:focus-visible {
 	outline: 3px solid rgb(59 130 246 / 35%);
+	outline-offset: 2px;
+}
+
+.quotation-delete-button {
+	border-color: #fecaca;
+	background-color: #fff1f2;
+	color: #b91c1c;
+}
+
+.quotation-delete-button:hover:not(:disabled) {
+	border-color: #fca5a5;
+	background-color: #ffe4e6;
+}
+
+.quotation-delete-button:focus-visible {
+	outline: 3px solid rgb(220 38 38 / 30%);
 	outline-offset: 2px;
 }
 </style>

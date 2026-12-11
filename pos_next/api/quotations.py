@@ -210,6 +210,29 @@ def get_quotation_detail(quotation_name, pos_profile):
 
 
 @frappe.whitelist()
+def delete_quotation(quotation_name, pos_profile):
+	"""Cancel an active customer quotation after validating POS access and links."""
+	profile = _get_accessible_profile(pos_profile)
+	if not quotation_name or not frappe.db.exists("Quotation", quotation_name):
+		frappe.throw(_("Quotation does not exist"))
+
+	frappe.db.get_value("Quotation", quotation_name, "name", for_update=True)
+	quotation = frappe.get_doc("Quotation", quotation_name)
+	if quotation.company != profile.company:
+		frappe.throw(_("This quotation belongs to another company"))
+	if quotation.quotation_to != "Customer":
+		frappe.throw(_("Only customer quotations can be deleted from POS"))
+	if quotation.docstatus != 1 or quotation.status not in ACTIVE_QUOTATION_STATUSES:
+		frappe.throw(_("Only open or replied quotations can be deleted from POS"))
+	if _find_existing_invoice(quotation.name, profile.company):
+		frappe.throw(_("This quotation already has a POS invoice in progress"))
+
+	quotation.flags.ignore_permissions = True
+	quotation.cancel()
+	return {"name": quotation.name, "status": quotation.status}
+
+
+@frappe.whitelist()
 def create_quotation(data):
 	"""Create and submit a customer quotation from the active POS cart."""
 	data = _parse_payload(data)
