@@ -100,6 +100,13 @@
 						<span>{{ __("Invoice History") }}</span>
 					</button>
 					<button
+						@click="openQuotationManagement"
+						class="w-full text-start px-4 py-2.5 text-sm text-gray-700 hover:bg-indigo-50 flex items-center gap-3 transition-colors"
+					>
+						<FeatherIcon name="file-text" class="h-5 w-5 text-indigo-600" />
+						<span>{{ __("Quotations") }}</span>
+					</button>
+					<button
 						@click="navigateToShiftHistory"
 						class="w-full text-start px-4 py-2.5 text-sm text-gray-700 hover:bg-indigo-50 flex items-center gap-3 transition-colors"
 					>
@@ -271,6 +278,8 @@
 				</template>
 			</POSHeader>
 
+			<OfflineShiftWarning :is-offline="offlineStore.isOffline" />
+
 			<!-- Main Content: Responsive Layout -->
 			<div
 				v-if="shiftStore.hasOpenShift"
@@ -431,6 +440,7 @@
 								:currency="shiftStore.profileCurrency"
 								:applied-offers="cartStore.appliedOffers"
 								:warehouses="profileWarehouses"
+								:is-offline="offlineStore.isOffline"
 								@update-quantity="cartStore.updateItemQuantity"
 								@remove-item="
 									(itemCode, uom) => cartStore.removeItem(itemCode, uom)
@@ -456,6 +466,8 @@
 								@view-shift="uiStore.showOpenShiftDialog = true"
 								@show-drafts="openDraftDialog"
 								@show-history="openHistoryDialog"
+								@show-quotations="openQuotationManagement"
+								@save-quotation="handleSaveQuotation"
 								@show-return="openReturnDialog"
 								@show-expense="openExpenseDialog"
 								:allow-pos-expense="canRecordPosExpense"
@@ -563,8 +575,10 @@
 				:discount-amount="cartStore.totalDiscount"
 				:target-doctype="cartStore.targetDoctype"
 				:is-submitting="cartStore.isSubmitting"
+				:is-creating-quotation="isCreatingQuotation"
 				:applied-offer-count="cartStore.appliedOffers.length"
 				@payment-completed="handlePaymentCompleted"
+				@create-quotation="handleSaveQuotation"
 				@update-ecf-tax-adjustment="cartStore.setEcf44TaxAdjustment"
 				@update-additional-discount="handleAdditionalDiscountUpdate"
 				@show-offers="uiStore.showOffersDialog = true"
@@ -777,6 +791,17 @@
 				@load-draft="handleLoadDraftFromManagement"
 				@delete-draft="handleDeleteDraft"
 				@refresh-history="loadInvoiceHistoryData"
+			/>
+
+			<QuotationManagement
+				v-model="showQuotationManagement"
+				:pos-profile="shiftStore.profileName"
+				:currency="shiftStore.profileCurrency"
+				:is-offline="offlineStore.isOffline"
+				:converting="isConvertingQuotation"
+				:creating="isCreatingQuotation"
+				@create-quotation="handleCreateQuotationFromDialog"
+				@convert-quotation="handleConvertQuotation"
 			/>
 
 			<!-- Invoice Detail Dialog -->
@@ -1124,11 +1149,13 @@ import CustomerDialog from "@/components/sale/CustomerDialog.vue";
 import DraftInvoicesDialog from "@/components/sale/DraftInvoicesDialog.vue";
 import InvoiceCart from "@/components/sale/InvoiceCart.vue";
 import InvoiceHistoryDialog from "@/components/sale/InvoiceHistoryDialog.vue";
+import QuotationManagement from "@/components/sale/QuotationManagement.vue";
 import ShiftHistoryDialog from "@/components/sale/ShiftHistoryDialog.vue";
 import ItemSelectionDialog from "@/components/sale/ItemSelectionDialog.vue";
 import ItemsSelector from "@/components/sale/ItemsSelector.vue";
 import OffersDialog from "@/components/sale/OffersDialog.vue";
 import OfflineInvoicesDialog from "@/components/sale/OfflineInvoicesDialog.vue";
+import OfflineShiftWarning from "@/components/sale/OfflineShiftWarning.vue";
 import PaymentDialog from "@/components/sale/PaymentDialog.vue";
 import ProductManagement from "@/components/sale/ProductManagement.vue";
 import PromotionManagement from "@/components/sale/PromotionManagement.vue";
@@ -1162,7 +1189,7 @@ import {
 } from "@/utils/printInvoice";
 import { qzConnected, connect as qzConnect, disconnect as qzDisconnect } from "@/utils/qzTray";
 
-import { Button, Dialog, createResource } from "frappe-ui";
+import { Button, Dialog, FeatherIcon, createResource } from "frappe-ui";
 import { call } from "@/utils/apiWrapper";
 import { openPOSFlowAssistant } from "@/utils/flowAssistant";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
@@ -1269,6 +1296,7 @@ watch(containerRef, (el, oldEl) => {
 });
 const dividerRef = ref(null);
 const pendingPaymentAfterCustomer = ref(false);
+const pendingQuotationAfterCustomer = ref(false);
 const logoutAfterClose = ref(false);
 const editCustomer = ref(null); // Customer being edited (null for create mode)
 const showClearCacheDialog = ref(false);
@@ -1315,6 +1343,9 @@ const showStockLookup = ref(false);
 
 // Invoice Management dialog
 const showInvoiceManagement = ref(false);
+const showQuotationManagement = ref(false);
+const isConvertingQuotation = ref(false);
+const isCreatingQuotation = ref(false);
 
 // Invoice Detail dialog
 const showInvoiceDetail = ref(false);
@@ -2169,15 +2200,20 @@ function handleAdditionalDiscountUpdate(discountAmount) {
 
 function handleCustomerSelected(selectedCustomer) {
 	if (selectedCustomer) {
-		cartStore.setCustomer(selectedCustomer);
+		const customerUpdate = cartStore.setCustomer(selectedCustomer);
 		uiStore.showCustomerDialog = false;
 
 		if (pendingPaymentAfterCustomer.value) {
 			pendingPaymentAfterCustomer.value = false;
 			uiStore.showPaymentDialog = true;
 		}
+		if (pendingQuotationAfterCustomer.value) {
+			pendingQuotationAfterCustomer.value = false;
+			Promise.resolve(customerUpdate).then(handleSaveQuotation);
+		}
 	} else {
 		cartStore.setCustomer(null);
+		pendingQuotationAfterCustomer.value = false;
 	}
 }
 
@@ -2252,11 +2288,32 @@ async function handleErrorRetry() {
 
 async function handlePaymentCompleted(paymentData) {
 	try {
+		if (offlineStore.isOffline && cartStore.existingInvoiceName) {
+			showWarning(__("Reconnect to finish this quotation invoice."));
+			return;
+		}
+
 		const customerValue = cartStore.customer?.name || cartStore.customer;
 		if (!customerValue && !shiftStore.profileCustomer) {
 			showWarning(__("Please select a customer before proceeding"));
 			uiStore.showPaymentDialog = false;
 			uiStore.showCustomerDialog = true;
+			return;
+		}
+
+		const activeShiftName = shiftStore.currentShift?.name;
+		if (!shiftStore.hasOpenShift || !activeShiftName) {
+			showWarning(__("An open POS shift is required to create invoices."));
+			uiStore.showPaymentDialog = false;
+			uiStore.showOpenShiftDialog = true;
+			return;
+		}
+		if (
+			cartStore.posOpeningShift !== activeShiftName ||
+			cartStore.posProfile !== shiftStore.profileName
+		) {
+			showWarning(__("The active POS shift changed. Reload the POS before invoicing."));
+			uiStore.showPaymentDialog = false;
 			return;
 		}
 
@@ -2664,6 +2721,24 @@ function openDraftDialog() {
 	uiStore.showDraftDialog = true;
 }
 
+function openQuotationManagement() {
+	if (!shiftStore.profileName) {
+		showWarning(__("Select a POS Profile to view quotations"));
+		return;
+	}
+	showQuotationManagement.value = true;
+}
+
+function handleCreateQuotationFromDialog() {
+	if (cartStore.isEmpty) {
+		showQuotationManagement.value = false;
+		showWarning(__("Add items to the cart before creating a quotation"));
+		return;
+	}
+	showQuotationManagement.value = false;
+	void handleSaveQuotation();
+}
+
 function openHistoryDialog() {
 	if (!canAccessShiftActions.value) {
 		return;
@@ -2732,19 +2807,135 @@ function logoutWithCloseShift() {
 }
 
 async function handleSaveDraft() {
-	const savedDraft = await draftsStore.saveDraftInvoice(
-		cartStore.invoiceItems,
-		cartStore.customer,
-		cartStore.posProfile,
-		cartStore.appliedOffers,
-		cartStore.currentDraftId,
-		cartStore.appliedCoupon
-	);
-	if (savedDraft) {
-		// The draft now holds the serials
-		cartStore.clearCart({ returnSerials: false });
-		// Reset cart hash when cart is saved as draft and cleared
+	try {
+		const savedDraft = cartStore.existingInvoiceName
+			? await cartStore.saveDraft()
+			: await draftsStore.saveDraftInvoice(
+					cartStore.invoiceItems,
+					cartStore.customer,
+					cartStore.posProfile,
+					cartStore.appliedOffers,
+					cartStore.currentDraftId,
+					cartStore.appliedCoupon
+				);
+		if (savedDraft) {
+			// The draft now holds the serials
+			cartStore.clearCart({ returnSerials: false });
+			// Reset cart hash when cart is saved as draft and cleared
+			previousCartHash = "";
+		}
+	} catch (error) {
+		showError(error?.messages?.[0] || error?.message || __("Failed to save invoice draft"));
+	}
+}
+
+async function handleSaveQuotation() {
+	if (isCreatingQuotation.value) return;
+	if (offlineStore.isOffline) {
+		showWarning(__("Connect to the internet to create a quotation"));
+		return;
+	}
+	if (cartStore.isEmpty) {
+		showWarning(__("Add items to the cart before creating a quotation"));
+		return;
+	}
+
+	const customer = cartStore.customer?.name || cartStore.customer || shiftStore.profileCustomer;
+	if (!customer) {
+		pendingQuotationAfterCustomer.value = true;
+		uiStore.showCustomerDialog = true;
+		showWarning(__("Please select a customer before creating a quotation"));
+		return;
+	}
+
+	isCreatingQuotation.value = true;
+	try {
+		const result = await call("pos_next.api.quotations.create_quotation", {
+			data: {
+				pos_profile: shiftStore.profileName,
+				customer,
+				items: cartStore.formatItemsForSubmission(cartStore.invoiceItems),
+				additional_discount: cartStore.additionalDiscount,
+			},
+		});
+		const quotation = result?.data || result;
+		if (!quotation?.name) throw new Error(__("The quotation could not be created"));
+
+		showSuccess(__("Quotation {0} created", [quotation.name]));
+		uiStore.showPaymentDialog = false;
+		cartStore.clearCart();
 		previousCartHash = "";
+	} catch (error) {
+		showError(error?.messages?.[0] || error?.message || __("Failed to create quotation"));
+	} finally {
+		isCreatingQuotation.value = false;
+	}
+}
+
+async function handleConvertQuotation(quotation) {
+	if (offlineStore.isOffline) {
+		showWarning(__("Connect to the internet to convert a quotation"));
+		return;
+	}
+	if (!shiftStore.hasOpenShift || !shiftStore.currentShift?.name) {
+		showWarning(__("An open POS shift is required to create invoices."));
+		uiStore.showOpenShiftDialog = true;
+		return;
+	}
+	if (!cartStore.isEmpty) {
+		showWarning(__("Save or clear the current cart before converting a quotation"));
+		return;
+	}
+	if (
+		cartStore.posOpeningShift !== shiftStore.currentShift.name ||
+		cartStore.posProfile !== shiftStore.profileName
+	) {
+		showWarning(__("The active POS shift changed. Reload the POS before invoicing."));
+		return;
+	}
+
+	isConvertingQuotation.value = true;
+	try {
+		const result = await call("pos_next.api.quotations.prepare_quotation_invoice", {
+			quotation_name: quotation.name,
+			pos_profile: shiftStore.profileName,
+			pos_opening_shift: shiftStore.currentShift.name,
+		});
+		const invoice = result?.data || result;
+		if (!invoice?.name || !Array.isArray(invoice.items) || invoice.items.length === 0) {
+			throw new Error(__("The quotation has no invoiceable items"));
+		}
+
+		cartStore.clearCart();
+		cartStore.setQuotationPriceLocked(true);
+		cartStore.invoiceItems = invoice.items.map((item) => ({
+			...item,
+			quantity: Number(item.qty ?? item.quantity) || 0,
+			qty: Number(item.qty ?? item.quantity) || 0,
+			rate: Number(item.rate) || 0,
+			price_list_rate: Number(item.price_list_rate ?? item.rate) || 0,
+			amount: Number(item.amount) || 0,
+			uom: item.uom || item.stock_uom,
+			conversion_factor: Number(item.conversion_factor) || 1,
+			discount_percentage: Number(item.discount_percentage) || 0,
+			discount_amount: Number(item.discount_amount) || 0,
+		}));
+		cartStore.customer = {
+			name: invoice.customer,
+			customer_name: invoice.customer_name || invoice.customer,
+			tax_id: invoice.tax_id || invoice.customer_tax_id,
+		};
+		cartStore.existingInvoiceName = invoice.name;
+		cartStore.additionalDiscount = Number(invoice.discount_amount) || 0;
+		cartStore.rebuildIncrementalCache();
+		previousCartHash = computeCartHash();
+		showQuotationManagement.value = false;
+		uiStore.showPaymentDialog = true;
+		showSuccess(__("Quotation loaded. Complete payment to create the invoice."));
+	} catch (error) {
+		showError(error?.messages?.[0] || error?.message || __("Failed to convert quotation"));
+	} finally {
+		isConvertingQuotation.value = false;
 	}
 }
 
@@ -2752,14 +2943,17 @@ async function handleLoadDraft(draft) {
 	try {
 		// If current cart has items, save it as draft before loading new one
 		if (!cartStore.isEmpty) {
-			const saved = await draftsStore.saveDraftInvoice(
-				cartStore.invoiceItems,
-				cartStore.customer,
-				cartStore.posProfile,
-				cartStore.appliedOffers,
-				cartStore.currentDraftId,
-				cartStore.appliedCoupon
-			);
+			const serverInvoiceDraft = Boolean(cartStore.existingInvoiceName);
+			const saved = cartStore.existingInvoiceName
+				? await cartStore.saveDraft()
+				: await draftsStore.saveDraftInvoice(
+						cartStore.invoiceItems,
+						cartStore.customer,
+						cartStore.posProfile,
+						cartStore.appliedOffers,
+						cartStore.currentDraftId,
+						cartStore.appliedCoupon
+					);
 
 			if (!saved) {
 				showError(
@@ -2769,7 +2963,10 @@ async function handleLoadDraft(draft) {
 				);
 				return;
 			}
-			// No need to clear here as we're about to overwrite cart contents
+			if (serverInvoiceDraft) {
+				cartStore.clearCart({ returnSerials: false });
+			}
+			// For local drafts, the cart is overwritten below without changing its state.
 		}
 
 		const draftData = await draftsStore.loadDraft(draft);
@@ -3241,6 +3438,8 @@ function handleManagementMenuClick(menuItem) {
 		// Load drafts data
 		draftsStore.loadDrafts();
 		showInvoiceManagement.value = true;
+	} else if (menuItem === "quotations") {
+		openQuotationManagement();
 	} else if (menuItem === "products") {
 		// Open Stock Lookup dialog in search mode
 		showStockLookup.value = true;

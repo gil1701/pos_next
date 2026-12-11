@@ -25,11 +25,50 @@ def validate(doc, method=None):
 		doc: Sales Invoice document
 		method: Hook method name (unused)
 	"""
+	validate_pos_invoice_shift(doc)
 	apply_tax_inclusive(doc)
 	apply_ecf44_tax_exemption_after_validation(doc)
 	apply_late_return_itbis_exclusion(doc)
 	auto_assign_loyalty_program_on_invoice(doc)
 	sync_return_loyalty_program(doc)
+
+
+def validate_pos_invoice_shift(doc):
+	"""Require every POS invoice to use the current user's active opening shift."""
+	if not cint(doc.get("is_pos")):
+		return
+
+	pos_profile = doc.get("pos_profile")
+	pos_opening_shift = doc.get("posa_pos_opening_shift")
+	if not pos_profile or not pos_opening_shift:
+		frappe.throw(
+			_("An open POS shift is required to create invoices."),
+			title=_("POS Shift Required"),
+		)
+
+	shift = frappe.db.get_value(
+		"POS Opening Shift",
+		pos_opening_shift,
+		["name", "user", "status", "docstatus", "pos_profile", "pos_closing_shift"],
+		as_dict=True,
+		for_update=True,
+	)
+	if (
+		not shift
+		or cint(shift.docstatus) != 1
+		or shift.status != "Open"
+		or shift.pos_closing_shift
+	):
+		frappe.throw(
+			_("The POS shift is no longer open. Open a shift before invoicing."),
+			title=_("POS Shift Required"),
+		)
+
+	if shift.pos_profile != pos_profile:
+		frappe.throw(_("POS Opening Shift does not belong to the selected POS Profile."))
+
+	if shift.user != frappe.session.user:
+		frappe.throw(_("You can only invoice using your own open POS shift."))
 
 
 def apply_tax_inclusive(doc):

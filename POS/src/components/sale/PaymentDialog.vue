@@ -1828,6 +1828,21 @@
 									isSubmitting ? __("Processing...") : __("Complete Payment")
 								}}</span>
 							</button>
+							<button
+								v-if="!isSalesOrder"
+								type="button"
+								@click="emit('create-quotation')"
+								:disabled="isOffline || isSubmitting || isCreatingQuotation || items.length === 0"
+								class="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-300 bg-white font-semibold text-indigo-700 active:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+								:class="[mobileButtonSize.height, mobileButtonSize.text]"
+								data-testid="payment-create-quotation"
+							>
+								<FeatherIcon
+									:name="isCreatingQuotation ? 'loader' : 'file-plus'"
+									:class="['h-4 w-4', isCreatingQuotation ? 'animate-spin' : '']"
+								/>
+								{{ __('Create quotation') }}
+							</button>
 						</div>
 					</div>
 					<!-- End Mobile Payment Section -->
@@ -2114,6 +2129,27 @@
 								isSubmitting ? __("Processing...") : paymentButtonText
 							}}</span>
 						</button>
+						<button
+							v-if="!isSalesOrder"
+							type="button"
+							@click="emit('create-quotation')"
+							:disabled="isOffline || isSubmitting || isCreatingQuotation || items.length === 0"
+							:class="[
+								'flex-1 inline-flex items-center justify-center gap-2 border-2 transition-colors focus:outline-none',
+								dynamicButtonHeight,
+								'text-sm font-semibold px-4 rounded-lg',
+								isOffline || isSubmitting || isCreatingQuotation || items.length === 0
+									? 'border-gray-200 text-gray-400 cursor-not-allowed'
+									: 'border-indigo-300 bg-white text-indigo-700 hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-indigo-400',
+							]"
+							data-testid="payment-create-quotation-desktop"
+						>
+							<FeatherIcon
+								:name="isCreatingQuotation ? 'loader' : 'file-plus'"
+								:class="['h-4 w-4', isCreatingQuotation ? 'animate-spin' : '']"
+							/>
+							{{ __('Create quotation') }}
+						</button>
 					</div>
 				</div>
 				<!-- End Right Column -->
@@ -2273,6 +2309,10 @@ const props = defineProps({
 		type: Boolean,
 		default: false,
 	},
+	isCreatingQuotation: {
+		type: Boolean,
+		default: false,
+	},
 	writeOffLimit: {
 		type: Number,
 		default: 0,
@@ -2291,6 +2331,7 @@ const props = defineProps({
 const emit = defineEmits([
 	"update:modelValue",
 	"payment-completed",
+	"create-quotation",
 	"update-ecf-tax-adjustment",
 	"update-additional-discount",
 	"show-offers",

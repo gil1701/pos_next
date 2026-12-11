@@ -904,6 +904,19 @@
 						}}</span>
 					</button>
 
+					<!-- Quotations -->
+					<button
+						type="button"
+						@click="$emit('show-quotations')"
+						class="flex flex-col items-center justify-center p-3 sm:p-4 bg-white border border-gray-200 rounded-lg hover:border-indigo-300 hover:bg-indigo-50 active:bg-indigo-100 transition-colors shadow-sm hover:shadow touch-manipulation group"
+						:title="__('Quotations')"
+					>
+						<div class="w-9 h-9 sm:w-10 sm:h-10 bg-indigo-50 rounded-full flex items-center justify-center mb-2 group-hover:bg-indigo-100 transition-colors">
+							<FeatherIcon name="file-text" class="w-5 h-5 text-indigo-600" />
+						</div>
+						<span class="text-[11px] sm:text-xs font-semibold text-gray-700">{{ __('Quotations') }}</span>
+					</button>
+
 					<!-- Return Invoice -->
 					<button
 						type="button"
@@ -1624,7 +1637,7 @@
 			</div>
 
 			<!-- Action Buttons -->
-			<div class="flex gap-1.5">
+			<div class="grid grid-cols-3 gap-1.5">
 				<!-- Checkout Button (Primary - 50% width) -->
 				<button
 					type="button"
@@ -1677,6 +1690,17 @@
 					</svg>
 					<span>{{ __("Hold") }}</span>
 				</button>
+				<button
+					type="button"
+					@click="$emit('save-quotation')"
+					:disabled="props.isOffline"
+					class="flex-1 rounded-lg bg-indigo-50 px-1.5 py-2.5 text-xs font-semibold text-indigo-700 transition-all hover:bg-indigo-100 active:bg-indigo-200 disabled:cursor-not-allowed disabled:opacity-50 touch-manipulation flex items-center justify-center"
+					:aria-label="__('Create quotation')"
+					:title="props.isOffline ? __('Connect to the internet to create a quotation') : __('Create quotation')"
+				>
+					<FeatherIcon name="file-plus" class="me-1 h-4 w-4" />
+					<span>{{ __('Quote') }}</span>
+				</button>
 			</div>
 		</div>
 
@@ -1705,7 +1729,7 @@ import { useCustomerSearchStore } from "@/stores/customerSearch";
 import { DEFAULT_CURRENCY, formatCurrency as formatCurrencyUtil } from "@/utils/currency";
 import { useFormatters } from "@/composables/useFormatters";
 import { useCartSort } from "@/composables/useCartSort";
-import { isOffline } from "@/utils/offline";
+import { isOffline as isNetworkOffline } from "@/utils/offline";
 import { nestFreeRows } from "@/utils/gwpSameItemFreeRows";
 import { useItemSearchStore } from "@/stores/itemSearch";
 import { offlineWorker } from "@/utils/offline/workerClient";
@@ -1803,6 +1827,10 @@ const props = defineProps({
 		type: Boolean,
 		default: false,
 	},
+	isOffline: {
+		type: Boolean,
+		default: false,
+	},
 });
 
 /**
@@ -1829,6 +1857,8 @@ const emit = defineEmits([
 	"view-shift", // () - View current shift details
 	"show-drafts", // () - Show draft/held orders
 	"show-history", // () - Show invoice history
+	"show-quotations", // () - Show available quotations
+	"save-quotation", // () - Save the current cart as a quotation
 	"show-return", // () - Open return invoice dialog
 	"show-expense", // () - Open POS expense dialog
 	"close-shift", // () - Close current shift
@@ -2025,13 +2055,13 @@ watch(
 	() => props.customer,
 	(newCustomer) => {
 		const customerName = newCustomer?.name || newCustomer;
-		if (customerName && props.company && !isOffline()) {
+		if (customerName && props.company && !isNetworkOffline()) {
 			giftCardsResource.reload();
 		} else {
 			availableGiftCards.value = [];
 		}
 
-		if (customerName && props.company && props.posProfile && !isOffline()) {
+		if (customerName && props.company && props.posProfile && !isNetworkOffline()) {
 			customerLpResource.reload();
 		} else {
 			customerLpInfo.value = {
@@ -2050,7 +2080,7 @@ watch(
 	(newLen, oldLen) => {
 		if (oldLen > 0 && newLen === 0) {
 			const customerName = props.customer?.name || props.customer;
-			if (customerName && props.company && props.posProfile && !isOffline()) {
+			if (customerName && props.company && props.posProfile && !isNetworkOffline()) {
 				customerLpResource.reload();
 			}
 		}

@@ -3,7 +3,7 @@ import { createResource } from "frappe-ui";
 import { computed, ref, toRaw } from "vue";
 import { isOffline, getCachedItem } from "@/utils/offline";
 import { useSerialNumberStore } from "@/stores/serialNumber";
-import { shiftState } from "@/composables/useShift";
+import { shiftState, useShift } from "@/composables/useShift";
 import { SKIPPED, SkipIfBusyMutex } from "@/utils/mutex";
 import { call } from "@/utils/apiWrapper";
 import { logger } from "@/utils/logger";
@@ -41,9 +41,41 @@ export function useInvoice() {
 	// Serial Number Store for returning serials when items are removed
 	const serialStore = useSerialNumberStore();
 	const { showSuccess } = useToast();
+	const { checkOpeningShift } = useShift();
 
 	function resolveCustomerName() {
 		return customer.value?.name || customer.value || defaultCustomerName.value || null;
+	}
+
+	async function validateShiftBeforeInvoice(targetDoctype) {
+		if (targetDoctype !== "Sales Invoice") return;
+
+		const localShiftName = posOpeningShift.value || shiftState.value.pos_opening_shift?.name;
+		if (!shiftState.value.isOpen || !localShiftName) {
+			throw new Error(__("An open POS shift is required to create invoices."));
+		}
+
+		if (isOffline()) return;
+
+		let serverShiftData;
+		try {
+			serverShiftData = await checkOpeningShift.fetch();
+		} catch (error) {
+			if (isOffline()) return;
+			throw error;
+		}
+
+		const serverShift = serverShiftData?.pos_opening_shift;
+		if (!serverShift) {
+			throw new Error(__("An open POS shift is required to create invoices."));
+		}
+
+		if (
+			serverShift.name !== localShiftName ||
+			(serverShift.pos_profile && serverShift.pos_profile !== posProfile.value)
+		) {
+			throw new Error(__("The active POS shift changed. Reload the POS before invoicing."));
+		}
 	}
 
 	// State
@@ -59,6 +91,7 @@ export function useInvoice() {
 	const taxRules = ref([]); // Tax rules from POS Profile
 	const taxInclusive = ref(false); // Tax inclusive setting from POS Settings
 	const ecf44TaxAdjustment = ref(null);
+	const existingInvoiceName = ref(null);
 
 	// Submission state - prevents duplicate submissions
 	const isSubmitting = ref(false);
@@ -1027,6 +1060,9 @@ export function useInvoice() {
 			is_pos: 1,
 			update_stock: 1,
 		};
+		if (existingInvoiceName.value) {
+			invoiceData.name = existingInvoiceName.value;
+		}
 
 		if (targetDoctype === "Sales Order") {
 			const today = new Date().toISOString().split("T")[0];
@@ -1081,6 +1117,8 @@ export function useInvoice() {
 				isSubmitting.value = true;
 
 				try {
+					await validateShiftBeforeInvoice(targetDoctype);
+
 					// Step 1: Create invoice draft
 					// Use toRaw() to ensure we get current, non-reactive values (prevents stale cached quantities)
 					const rawItems = toRaw(invoiceItems.value);
@@ -1101,6 +1139,9 @@ export function useInvoice() {
 						is_pos: 1,
 						update_stock: 1, // Critical: Ensures stock is updated
 					};
+					if (existingInvoiceName.value) {
+						invoiceData.name = existingInvoiceName.value;
+					}
 
 					// "Pay on Receivable Account": route the invoice's debit_to to a chosen AR
 					if (receivableAccount) {
@@ -1387,6 +1428,7 @@ export function useInvoice() {
 		submitRequests.reset();
 		invoiceItems.value = [];
 		payments.value = [];
+		existingInvoiceName.value = null;
 		additionalDiscount.value = 0;
 		couponCode.value = null;
 		ecf44TaxAdjustment.value = null;
@@ -1420,6 +1462,7 @@ export function useInvoice() {
 
 		invoiceItems.value = [];
 		payments.value = [];
+		existingInvoiceName.value = null;
 		additionalDiscount.value = 0;
 		couponCode.value = null;
 		ecf44TaxAdjustment.value = null;
@@ -1500,6 +1543,7 @@ export function useInvoice() {
 	return {
 		// State
 		invoiceItems,
+		existingInvoiceName,
 		customer,
 		payments,
 		salesTeam,

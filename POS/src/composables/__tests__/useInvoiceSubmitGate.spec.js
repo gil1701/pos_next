@@ -7,7 +7,7 @@ const call = vi.fn();
 vi.mock("frappe-ui", () => ({
 	createResource: ({ url }) => ({
 		submit: (...args) => resources[url](...args),
-		fetch: vi.fn(),
+		fetch: (...args) => resources[`${url}:fetch`]?.(...args) ?? Promise.resolve(null),
 		reload: vi.fn(),
 		data: null,
 		error: null,
@@ -24,6 +24,7 @@ vi.mock("@/stores/serialNumber", () => ({
 }));
 
 const { useInvoice } = await import("../useInvoice");
+const { shiftState } = await import("@/composables/useShift");
 
 const DRAFT = { name: "ACC-SINV-DRAFT", docstatus: 0 };
 const SUBMITTED = { name: "ACC-SINV-1", status: 1, grand_total: 20, paid_amount: 20 };
@@ -31,6 +32,7 @@ const SUBMITTED = { name: "ACC-SINV-1", status: 1, grand_total: 20, paid_amount:
 function newInvoiceWithCart() {
 	const invoice = useInvoice();
 	invoice.posProfile.value = "P1";
+	invoice.posOpeningShift.value = "SHIFT-1";
 	invoice.customer.value = { name: "C1", customer_name: "C1" };
 	invoice.invoiceItems.value = [
 		{
@@ -51,18 +53,34 @@ const submitCalls = () => resources["pos_next.api.invoices.submit_invoice"].mock
 const requestIdOf = (callArgs) =>
 	JSON.parse(callArgs[0].data ? JSON.stringify(callArgs[0].data) : "{}").client_request_id;
 
+function configureOpenShift() {
+	shiftState.value = {
+		pos_opening_shift: { name: "SHIFT-1", pos_profile: "P1" },
+		pos_profile: { name: "P1" },
+		isOpen: true,
+	};
+	resources["pos_next.api.shifts.check_opening_shift:fetch"] = vi
+		.fn()
+		.mockResolvedValue({
+			pos_opening_shift: { name: "SHIFT-1", pos_profile: "P1" },
+		});
+}
+
 describe("useInvoice submit gate and timeout recovery", () => {
 	beforeEach(() => {
 		setActivePinia(createPinia());
+		vi.stubGlobal("__", (message) => message);
 		useInvoice().resetInvoice(); // module-level checkout state (key, draft) is shared
 		vi.useFakeTimers();
 		call.mockReset();
 		resources["pos_next.api.invoices.update_invoice"] = vi.fn().mockResolvedValue(DRAFT);
 		resources["pos_next.api.invoices.submit_invoice"] = vi.fn().mockResolvedValue(SUBMITTED);
+		configureOpenShift();
 	});
 
 	afterEach(() => {
 		vi.useRealTimers();
+		vi.unstubAllGlobals();
 	});
 
 	it("a double-click is dropped, not re-run against the cleared cart", async () => {
@@ -87,6 +105,28 @@ describe("useInvoice submit gate and timeout recovery", () => {
 		expect(resources["pos_next.api.invoices.update_invoice"]).toHaveBeenCalledTimes(1);
 		expect(submitCalls()).toHaveLength(1);
 		expect(invoice.invoiceItems.value).toHaveLength(0);
+	});
+
+	it("does not create an invoice when the server reports no open shift", async () => {
+		resources["pos_next.api.shifts.check_opening_shift:fetch"].mockResolvedValueOnce(null);
+		const invoice = newInvoiceWithCart();
+
+		await expect(invoice.submitInvoice()).rejects.toThrow(/open POS shift/i);
+
+		expect(resources["pos_next.api.invoices.update_invoice"]).not.toHaveBeenCalled();
+		expect(invoice.invoiceItems.value).toHaveLength(1);
+	});
+
+	it("does not invoice against a stale shift after another shift is opened", async () => {
+		resources["pos_next.api.shifts.check_opening_shift:fetch"].mockResolvedValueOnce({
+			pos_opening_shift: { name: "SHIFT-2", pos_profile: "P1" },
+		});
+		const invoice = newInvoiceWithCart();
+
+		await expect(invoice.submitInvoice()).rejects.toThrow(/shift changed/i);
+
+		expect(resources["pos_next.api.invoices.update_invoice"]).not.toHaveBeenCalled();
+		expect(invoice.invoiceItems.value).toHaveLength(1);
 	});
 
 	it("after a timeout, finishes the checkout when the server already has the sale", async () => {
@@ -162,15 +202,18 @@ describe("useInvoice deadlock retry", () => {
 
 	beforeEach(() => {
 		setActivePinia(createPinia());
+		vi.stubGlobal("__", (message) => message);
 		useInvoice().resetInvoice();
 		vi.useFakeTimers();
 		call.mockReset();
 		resources["pos_next.api.invoices.update_invoice"] = vi.fn().mockResolvedValue(DRAFT);
 		resources["pos_next.api.invoices.submit_invoice"] = vi.fn().mockResolvedValue(SUBMITTED);
+		configureOpenShift();
 	});
 
 	afterEach(() => {
 		vi.useRealTimers();
+		vi.unstubAllGlobals();
 	});
 
 	it("a deadlock on the submit call is retried invisibly, with the same key", async () => {

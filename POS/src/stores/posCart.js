@@ -137,12 +137,14 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		payments,
 		salesTeam,
 		additionalDiscount,
+		existingInvoiceName,
 		taxRules,
 		taxInclusive,
 		isSubmitting,
 		addItem: addItemToInvoice,
 		removeItem,
 		updateItemQuantity: baseUpdateItemQuantity,
+		saveDraft: baseSaveDraft,
 		submitInvoice: baseSubmitInvoice,
 		clearCart: clearInvoiceCart,
 		loadTaxRules,
@@ -171,6 +173,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 	const selectionMode = ref("uom"); // 'uom' or 'variant'
 	const currentDraftId = ref(null);
 	const targetDoctype = ref("Sales Invoice");
+	const quotationPriceLocked = ref(false);
 
 	// Friends & Family (PN-130). The server decides everything; the cart only
 	// mirrors its last answer for badges, breakdowns and cashier messages.
@@ -370,6 +373,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		fnfCouponOverride.value = null;
 		currentDraftId.value = null;
 		targetDoctype.value = "Sales Invoice";
+		quotationPriceLocked.value = false;
 
 		// Reset offer processing state
 		offerProcessingState.value.lastCartHash = "";
@@ -382,6 +386,14 @@ export const usePOSCartStore = defineStore("posCart", () => {
 
 	function setTargetDoctype(doctype) {
 		targetDoctype.value = doctype;
+	}
+
+	function setQuotationPriceLocked(locked) {
+		quotationPriceLocked.value = Boolean(locked);
+		if (quotationPriceLocked.value) {
+			debouncedProcessOffers.cancel();
+			offerQueue.cancel();
+		}
 	}
 
 	const deliveryDate = ref("");
@@ -2404,6 +2416,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 	async function processOffersInternal(signal = null, generation = 0, force = false) {
 		// Check cancellation early
 		if (signal?.aborted) return;
+		if (quotationPriceLocked.value) return;
 
 		// Check if this operation is stale (cart changed since this was queued)
 		if (generation > 0 && generation < cartGeneration) {
@@ -2818,6 +2831,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 	return {
 		// State
 		invoiceItems,
+		existingInvoiceName,
 		customer,
 		subtotal,
 		totalTax,
@@ -2860,6 +2874,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		loadTaxRules,
 		setTaxInclusive,
 		setEcf44TaxAdjustment,
+		saveDraft: baseSaveDraft,
 		submitInvoice,
 		applyDiscountToCart,
 		removeDiscountFromCart,
@@ -2881,6 +2896,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		// Sales Order feature
 		targetDoctype,
 		setTargetDoctype,
+		setQuotationPriceLocked,
 		createSalesOrder,
 		deliveryDate,
 		setDeliveryDate,
