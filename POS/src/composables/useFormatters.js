@@ -7,6 +7,7 @@ import {
 	formatDate as formatLocaleDate,
 	formatDateTime as formatLocaleDateTime,
 	formatTime as formatLocaleTime,
+	formatNumber as formatSystemNumber,
 } from "@/utils/currency";
 
 /**
@@ -15,7 +16,7 @@ import {
  * @returns {string} Locale-formatted amount
  */
 function formatCurrency(amount) {
-	if (amount === null || amount === undefined) return "0.00";
+	if (amount === null || amount === undefined) return formatCurrencyNumber(0);
 	return formatCurrencyNumber(Number.parseFloat(amount));
 }
 
@@ -29,8 +30,7 @@ function formatQuantity(quantity) {
 	if (quantity === null || quantity === undefined) return "0";
 	const num = Number.parseFloat(quantity);
 	if (Number.isNaN(num)) return "0";
-	// Round to 4 decimal places and remove trailing zeros
-	return num.toFixed(4).replace(/\.?0+$/, "");
+	return formatSystemNumber(num, { maximumFractionDigits: 4 });
 }
 
 /**
@@ -69,9 +69,9 @@ function formatDate(date) {
  */
 function formatPercentage(value, decimals = 2) {
 	if (value === null || value === undefined) return "0%";
-	return `${Number.parseFloat(value)
-		.toFixed(decimals)
-		.replace(/\.?0+$/, "")}%`;
+	const num = Number.parseFloat(value);
+	if (Number.isNaN(num)) return "0%";
+	return `${formatSystemNumber(num, { maximumFractionDigits: decimals })}%`;
 }
 
 /**

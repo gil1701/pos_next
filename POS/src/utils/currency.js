@@ -42,6 +42,19 @@ export function getPrecision() {
 export const DEFAULT_CURRENCY = "USD";
 const FALLBACK_LOCALE = "en-US";
 
+/** Detect the browser's system locale independently of the POS interface language. */
+export function getSystemLocale() {
+	try {
+		const locale =
+			globalThis.navigator?.languages?.find(Boolean) ||
+			globalThis.navigator?.language ||
+			Intl.NumberFormat().resolvedOptions().locale;
+		return Intl.getCanonicalLocales(locale || FALLBACK_LOCALE)[0];
+	} catch {
+		return FALLBACK_LOCALE;
+	}
+}
+
 /** BCP 47 locale for a language code, with Latin digits (e.g. "ar" → "ar-EG-u-nu-latn") */
 function toLocale(lang) {
 	const tag = { ar: "ar-EG", en: "en-US", es: "es-DO" }[lang?.toLowerCase()] || lang;
@@ -109,8 +122,8 @@ export { getSymbol as getCurrencySymbol };
 
 const _formatterCache = new Map();
 
-function getFormatter(precision, locale = DEFAULT_LOCALE) {
-	const key = `${locale}:${precision}`;
+function getFormatter(precision, locale = getSystemLocale()) {
+	const key = `currency:${locale}:${precision}`;
 	if (!_formatterCache.has(key)) {
 		_formatterCache.set(
 			key,
@@ -124,7 +137,7 @@ function getFormatter(precision, locale = DEFAULT_LOCALE) {
 }
 
 /** Format value as currency string with symbol (after the amount in Arabic: "1,234.50 ج.م") */
-export function formatCurrency(value, currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE) {
+export function formatCurrency(value, currency = DEFAULT_CURRENCY, locale = getSystemLocale()) {
 	if (typeof value !== "number" || Number.isNaN(value)) return "";
 	const abs = Math.abs(value);
 	const number = getFormatter(settings.currency, locale).format(abs);
@@ -137,9 +150,22 @@ export function formatCurrency(value, currency = DEFAULT_CURRENCY, locale = DEFA
 }
 
 /** Format value as number string (no symbol) */
-export function formatCurrencyNumber(value, locale = DEFAULT_LOCALE) {
-	if (typeof value !== "number" || Number.isNaN(value)) return "0.00";
+export function formatCurrencyNumber(value, locale = getSystemLocale()) {
+	if (typeof value !== "number" || Number.isNaN(value)) {
+		return getFormatter(settings.currency, locale).format(0);
+	}
 	return getFormatter(settings.currency, locale).format(value);
+}
+
+/** Format a number with the browser's system separators by default. */
+export function formatNumber(value, options = {}, locale = getSystemLocale()) {
+	const number = Number(value);
+	if (!Number.isFinite(number)) return "0";
+	const key = `number:${locale}:${JSON.stringify(options)}`;
+	if (!_formatterCache.has(key)) {
+		_formatterCache.set(key, new Intl.NumberFormat(locale, options));
+	}
+	return _formatterCache.get(key).format(number);
 }
 
 // =============================================================================

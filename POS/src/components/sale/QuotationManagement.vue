@@ -246,6 +246,7 @@ import { FeatherIcon } from "frappe-ui"
 import { onBeforeUnmount, ref, watch } from "vue"
 import { __ } from "@/utils/translation"
 import { getPrintLanguage } from "@/utils/printLanguage"
+import { getSystemLocale } from "@/utils/currency"
 
 const props = defineProps({
 	modelValue: { type: Boolean, default: false },
@@ -393,7 +394,7 @@ async function deleteQuotation() {
 
 function formatCurrency(amount, currency = props.currency) {
 	try {
-		return new Intl.NumberFormat(document.documentElement.lang || "es-DO", {
+		return new Intl.NumberFormat(getSystemLocale(), {
 			style: "currency",
 			currency: currency || "DOP",
 		}).format(Number(amount) || 0)

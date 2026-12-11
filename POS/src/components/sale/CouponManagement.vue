@@ -834,7 +834,7 @@ import { useToast } from "@/composables/useToast";
 import { useCustomerSearchStore } from "@/stores/customerSearch";
 import { useItemSearchStore } from "@/stores/itemSearch";
 import { usePOSSettingsStore } from "@/stores/posSettings";
-import { DEFAULT_CURRENCY, DEFAULT_LOCALE } from "@/utils/currency";
+import { DEFAULT_CURRENCY, DEFAULT_LOCALE, getSystemLocale } from "@/utils/currency";
 import { Badge, Button, Card, FormControl, LoadingIndicator, createResource } from "frappe-ui";
 import { FeatherIcon } from "frappe-ui";
 import { storeToRefs } from "pinia";
@@ -1483,7 +1483,7 @@ function formatDate(dateStr) {
 }
 
 function formatCurrency(amount) {
-	return new Intl.NumberFormat(DEFAULT_LOCALE, {
+	return new Intl.NumberFormat(getSystemLocale(), {
 		style: "currency",
 		currency: props.currency,
 	}).format(amount || 0);

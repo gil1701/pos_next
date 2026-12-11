@@ -417,7 +417,7 @@ import ActionButton from "@/components/common/ActionButton.vue";
 import StatusBadge from "@/components/common/StatusBadge.vue";
 import UserMenu from "@/components/common/UserMenu.vue";
 import LanguageSwitcher from "@/components/common/LanguageSwitcher.vue";
-import { DEFAULT_LOCALE } from "@/utils/currency";
+import { DEFAULT_LOCALE, formatNumber as formatSystemNumber } from "@/utils/currency";
 import { ref } from "vue";
 import { version } from "../../../package.json";
 
@@ -580,15 +580,15 @@ function getCacheAriaLabel() {
 
 function formatNumber(num) {
 	if (!num) return "0";
-	return num.toLocaleString(DEFAULT_LOCALE);
+	return formatSystemNumber(num);
 }
 
 function formatCompactNumber(num) {
 	if (!num) return "0";
 	if (num >= 1000) {
-		return (num / 1000).toFixed(num >= 10000 ? 0 : 1) + "K";
+		return `${formatSystemNumber(num / 1000, { maximumFractionDigits: num >= 10000 ? 0 : 1 })}K`;
 	}
-	return num.toString();
+	return formatSystemNumber(num);
 }
 
 // SVG Path Icons
