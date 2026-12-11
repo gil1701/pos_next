@@ -128,6 +128,36 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 		self.assertEqual(invoice["payments"], [])
 		self.fake_frappe.db.get_value.assert_not_called()
 
+	def test_before_submit_supplies_base_outstanding_amount_for_ecf(self):
+		invoice = SimpleNamespace(
+			dgii_ecf_type="32",
+			outstanding_amount=60,
+			conversion_rate=2,
+			payments=[],
+		)
+
+		dgii_payments.before_submit_sales_invoice(invoice)
+
+		self.assertEqual(invoice.base_outstanding_amount, 120)
+
+	def test_before_submit_does_not_replace_native_base_outstanding_amount(self):
+		invoice = SimpleNamespace(
+			dgii_ecf_type="32",
+			outstanding_amount=60,
+			conversion_rate=2,
+			base_outstanding_amount=115,
+			payments=[],
+		)
+		self.fake_frappe.get_meta.side_effect = lambda doctype: SimpleNamespace(
+			has_field=lambda fieldname: (
+				doctype == "Sales Invoice" and fieldname == "base_outstanding_amount"
+			)
+		)
+
+		dgii_payments.before_submit_sales_invoice(invoice)
+
+		self.assertEqual(invoice.base_outstanding_amount, 115)
+
 	def test_payment_entry_is_classified_without_changing_reference_or_amount(self):
 		payment_entry = SimpleNamespace(
 			mode_of_payment="Card",

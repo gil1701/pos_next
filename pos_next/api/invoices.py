@@ -977,6 +977,26 @@ def _check_return_quantities(original_invoice_name, original_items, returned_qty
 # ==========================================
 
 
+def _load_or_create_invoice_doc(data, doctype):
+	"""Load a named draft, or recreate it when the client refers to a stale name."""
+	invoice_name = data.get("name")
+	if invoice_name and frappe.db.exists(doctype, invoice_name):
+		try:
+			invoice_doc = frappe.get_doc(doctype, invoice_name)
+		except frappe.DoesNotExistError:
+			# The draft may have been removed between the existence check and this read.
+			invoice_doc = None
+		else:
+			invoice_doc.update(data)
+			return invoice_doc
+
+	if invoice_name:
+		# A draft can be cleared or removed while a PWA still holds its old name.
+		# Rebuild from the current cart without carrying over the stale identity.
+		data = {key: value for key, value in data.items() if key not in ("name", "modified", "creation")}
+	return frappe.get_doc(data)
+
+
 @frappe.whitelist()
 def update_invoice(data):
 	"""Create or update invoice draft (Step 1)."""
@@ -1012,12 +1032,9 @@ def update_invoice(data):
 		# Normalize pricing_rules before document creation
 		standardize_pricing_rules(data.get("items"))
 
-		# Create or update invoice
-		if data.get("name"):
-			invoice_doc = frappe.get_doc(doctype, data.get("name"))
-			invoice_doc.update(data)
-		else:
-			invoice_doc = frappe.get_doc(data)
+		# Create or update invoice. A stale name can remain in an installed PWA after
+		# the server draft was cleared, so recover by creating a fresh draft from its cart.
+		invoice_doc = _load_or_create_invoice_doc(data, doctype)
 
 		if doctype == "Sales Invoice" and not ecf_enabled:
 			from pos_next.api.dgii import apply_pos_ecf_fields

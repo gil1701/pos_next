@@ -140,6 +140,21 @@ def apply_payment_entry_classification(payment_entry, invoice):
 	return method
 
 
+def _ensure_base_outstanding_amount_for_dgii(invoice):
+	"""Provide the company-currency balance expected by dgii_encf on older ERPNext schemas."""
+	if not _requires_dgii_payment_method(invoice):
+		return
+	if _has_field("Sales Invoice", "base_outstanding_amount"):
+		return
+	if _get_value(invoice, "base_outstanding_amount") is not None:
+		return
+
+	outstanding_amount = flt(_get_value(invoice, "outstanding_amount") or 0)
+	conversion_rate = flt(_get_value(invoice, "conversion_rate") or 1)
+	_set_value(invoice, "base_outstanding_amount", flt(outstanding_amount * conversion_rate))
+
+
 def before_submit_sales_invoice(doc, method=None):
 	"""Reapply mappings after ERPNext validation and immediately before posting."""
 	apply_sales_invoice_payment_classifications(doc)
+	_ensure_base_outstanding_amount_for_dgii(doc)
