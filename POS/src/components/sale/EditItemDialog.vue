@@ -741,10 +741,12 @@ async function checkItemPromotion(itemCode, qty) {
 
 	const quantity = Number(qty);
 	if (!Number.isFinite(quantity) || quantity <= 0) return;
+	const promotionMethod = promoApi.itemHasActivePromotion();
+	if (!promotionMethod) return;
 
 	try {
 		const company = shiftStore.currentProfile?.company || shiftStore.profileCompany;
-		const resp = await call(promoApi.itemHasActivePromotion(), {
+		const resp = await call(promotionMethod, {
 			item_code: itemCode,
 			company: company || undefined,
 			qty: quantity,

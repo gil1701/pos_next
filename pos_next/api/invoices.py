@@ -1292,6 +1292,9 @@ def update_invoice(data):
 		# ========================================================================
 		invoice_doc.set_missing_values(for_validate=True)
 		if doctype == "Sales Invoice":
+			if not invoice_doc.is_new() and not invoice_doc.get("is_return"):
+				# Refresh edited net rates before resolving rate-band item tax templates.
+				invoice_doc.calculate_taxes_and_totals()
 			apply_invoice_item_tax_details(invoice_doc, pos_profile_doc)
 		# The save() below validates the same, unchanged items: let that validate skip
 		# its repeat of this pass (see CustomSalesInvoice.set_missing_values).

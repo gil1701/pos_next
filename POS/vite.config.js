@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import vue from "@vitejs/plugin-vue";
 import frappeui from "frappe-ui/vite";
@@ -9,6 +10,19 @@ import { viteStaticCopy } from "vite-plugin-static-copy";
 // Get build version from environment or use timestamp
 const buildVersion = process.env.POS_NEXT_BUILD_VERSION || Date.now().toString();
 const enableSourceMap = process.env.POS_NEXT_ENABLE_SOURCEMAP === "true";
+
+function getSocketIoPort() {
+	try {
+		const config = JSON.parse(
+			readFileSync(path.resolve(__dirname, "../../../sites/common_site_config.json"), "utf8")
+		);
+		const port = Number(config.socketio_port);
+		return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 9000;
+	} catch (error) {
+		if (error.code === "ENOENT") return 9000;
+		throw error;
+	}
+}
 
 /**
  * Vite plugin to write build version to version.json file
@@ -240,6 +254,7 @@ export default defineConfig({
 	},
 	define: {
 		__BUILD_VERSION__: JSON.stringify(buildVersion),
+		__POS_SOCKETIO_PORT__: JSON.stringify(getSocketIoPort()),
 	},
 	optimizeDeps: {
 		include: ["feather-icons", "showdown", "highlight.js/lib/core", "interactjs", "qz-tray"],

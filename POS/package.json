@@ -23,6 +23,7 @@
 		"browserslist": "^4.28.1",
 		"core-js-compat": "^3.48.0",
 		"dexie": "^4.2.0",
+		"dompurify": "^3.5.1",
 		"feather-icons": "^4.29.2",
 		"frappe-ui": "^0.1.240",
 		"pinia": "^3.0.4",

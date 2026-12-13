@@ -56,8 +56,6 @@ doctype_js = {
 	"User": "public/js/user.js",
 	"POS Profile": "public/js/pos_profile.js",
 	"POS Settings": "public/js/pos_settings.js",
-	"Pricing Rule": "public/js/pricing_rule.js",
-	"Promotional Scheme": "public/js/promotional_scheme.js",
 	"POS DGII Registry": "public/js/dgii_registry.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}

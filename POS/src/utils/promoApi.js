@@ -57,10 +57,7 @@ export const promoApi = {
 			"pos_next.api.offers.calculate_coupon_discount"
 		),
 	itemHasActivePromotion: () =>
-		promoOrPos(
-			"posnext_promotions.api.offers.item_has_active_promotion",
-			"pos_next.api.offers.item_has_active_promotion"
-		),
+		promoOrNull("posnext_promotions.api.offers.item_has_active_promotion"),
 	getCustomerOneTimeRedemptions: () =>
 		promoOrPos(
 			"posnext_promotions.api.offers.get_customer_one_time_redemptions",

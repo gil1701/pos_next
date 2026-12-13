@@ -1,5 +1,4 @@
 import { io } from "socket.io-client";
-import { socketio_port } from "../../../../sites/common_site_config.json";
 
 let socket = null;
 
@@ -15,11 +14,11 @@ export function initSocket(siteNameOverride) {
 		const siteName =
 			siteNameOverride ||
 			window.site_name ||
-			(window.frappe && window.frappe.boot && window.frappe.boot.sitename) ||
+			window.frappe?.boot?.sitename ||
 			window.location.hostname;
 
 		const host = window.location.hostname;
-		const port = window.location.port ? `:${socketio_port}` : "";
+		const port = window.location.port ? `:${__POS_SOCKETIO_PORT__}` : "";
 		const protocol = port ? "http" : "https";
 		const url = `${protocol}://${host}${port}/${siteName}`;
 
