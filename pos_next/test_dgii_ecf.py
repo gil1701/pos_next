@@ -43,6 +43,25 @@ class TestPosEcfTypes(unittest.TestCase):
 			["in", list(ECF_TYPES)],
 		)
 
+	def test_available_sequences_exclude_expired_and_exhausted_ranges(self):
+		fake_frappe = Mock()
+		fake_frappe.get_all.return_value = [
+			SimpleNamespace(ecf_type="31", next_number=1, last_number=10, expiry_date="2026-12-12"),
+			SimpleNamespace(ecf_type="32", next_number=11, last_number=10, expiry_date=None),
+			SimpleNamespace(ecf_type="44", next_number=1, last_number=10, expiry_date="2026-12-13"),
+			SimpleNamespace(ecf_type="45", next_number=1, last_number=10, expiry_date=None),
+		]
+
+		with (
+			patch("pos_next.api.dgii.frappe", fake_frappe),
+			patch("pos_next.api.dgii._has_doctype", return_value=True),
+			patch("pos_next.api.dgii.today", return_value="2026-12-13"),
+			patch("pos_next.api.dgii.getdate", side_effect=lambda value: value),
+		):
+			available = _available_sequences("Test Company")
+
+		self.assertEqual(available, {"44", "45"})
+
 
 if __name__ == "__main__":
 	unittest.main()

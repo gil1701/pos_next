@@ -11,10 +11,13 @@ from frappe.utils import flt
 
 from pos_next.api import credit_sales
 from pos_next.test_promotions import (
+	_resolve_cost_center,
 	_resolve_customer_group,
 	_resolve_item_group,
 	_resolve_mode_of_payment,
+	_resolve_price_list,
 	_resolve_territory,
+	_resolve_warehouse,
 )
 
 CUSTOMER = "_PNXT_CREDIT_CUSTOMER"
@@ -45,12 +48,17 @@ class TestLinkedReturnCredit(FrappeTestCase):
 
 	def setUp(self):
 		frappe.db.savepoint("linked_return_credit")
+		frappe.set_user("Administrator")
+		self.pos_shifts = {}
 
 	def tearDown(self):
 		frappe.db.rollback(save_point="linked_return_credit")
 
 	def _pos_sale(self, paid, company=None):
 		c = company or self.company
+		mode_of_payment = _resolve_mode_of_payment(c.name)
+		pos_profile = self._get_test_pos_profile(c, mode_of_payment)
+		pos_opening_shift = self._open_test_pos_shift(c, pos_profile, mode_of_payment)
 		doc = frappe.get_doc(
 			doctype="Sales Invoice",
 			company=c.name,
@@ -58,18 +66,67 @@ class TestLinkedReturnCredit(FrappeTestCase):
 			conversion_rate=1,
 			customer=CUSTOMER,
 			is_pos=1,
+			pos_profile=pos_profile.name,
+			posa_pos_opening_shift=pos_opening_shift.name,
 			debit_to=c.default_receivable_account,
 			cost_center=c.cost_center,
 			items=[{"item_code": ITEM, "qty": 1, "rate": 100, "income_account": c.default_income_account}],
-			payments=[{"mode_of_payment": self.mode_of_payment, "amount": 100 if paid else 0}],
+			payments=[{"mode_of_payment": mode_of_payment, "amount": 100 if paid else 0}],
 		)
 		return doc.insert(ignore_permissions=True).submit()
+
+	def _get_test_pos_profile(self, company, mode_of_payment):
+		profile_name = f"_PNXT_CREDIT_POS_{company.name}"
+		profile = (
+			frappe.get_doc("POS Profile", profile_name)
+			if frappe.db.exists("POS Profile", profile_name)
+			else frappe.new_doc("POS Profile")
+		)
+		profile.update(
+			{
+				"name": profile_name,
+				"company": company.name,
+				"currency": frappe.get_cached_value("Company", company.name, "default_currency"),
+				"warehouse": _resolve_warehouse(company.name),
+				"selling_price_list": _resolve_price_list(company.name),
+				"customer": CUSTOMER,
+				"write_off_account": frappe.get_cached_value("Company", company.name, "write_off_account"),
+				"write_off_cost_center": _resolve_cost_center(company.name),
+				"disabled": 0,
+			}
+		)
+		profile.payments = []
+		profile.append("payments", {"mode_of_payment": mode_of_payment, "default": 1, "amount": 0})
+		if profile.is_new():
+			profile.insert(ignore_permissions=True)
+		else:
+			profile.save(ignore_permissions=True)
+		return profile
+
+	def _open_test_pos_shift(self, company, profile, mode_of_payment):
+		if company.name not in self.pos_shifts:
+			shift = frappe.get_doc(
+				{
+					"doctype": "POS Opening Shift",
+					"period_start_date": frappe.utils.now_datetime(),
+					"posting_date": frappe.utils.nowdate(),
+					"company": company.name,
+					"pos_profile": profile.name,
+					"user": frappe.session.user,
+					"balance_details": [{"mode_of_payment": mode_of_payment, "amount": 0}],
+				}
+			).insert(ignore_permissions=True)
+			shift.submit()
+			self.pos_shifts[company.name] = shift
+		return self.pos_shifts[company.name]
 
 	def _linked_return(self, original, update_outstanding_for_self=0):
 		ret = make_return_doc("Sales Invoice", original.name)
 		ret.update(
 			{
 				"is_pos": 1,
+				"pos_profile": original.pos_profile,
+				"posa_pos_opening_shift": original.posa_pos_opening_shift,
 				"update_outstanding_for_self": update_outstanding_for_self,
 				"payments": [],
 				"set_posting_time": 1,

@@ -10,6 +10,8 @@ Why this patch exists:
 
 from __future__ import annotations
 
+from inspect import signature
+
 
 def patch_packed_item_keying(packed_item_module):
 	"""Monkey-patch packed item keying to prevent duplicate bundle rows."""
@@ -19,6 +21,12 @@ def patch_packed_item_keying(packed_item_module):
 
 	original_get_indexed = packed_item_module.get_indexed_packed_items_table
 	original_add_row = packed_item_module.add_packed_item_row
+	original_parameters = signature(original_add_row).parameters
+	if {"linked_packed_item", "location"}.issubset(original_parameters):
+		packed_item_module._pos_next_original_get_indexed_packed_items_table = original_get_indexed
+		packed_item_module._pos_next_original_add_packed_item_row = original_add_row
+		packed_item_module._pos_next_packed_item_keying_patched = True
+		return
 
 	def get_indexed_packed_items_table(doc):
 		indexed_table = {}

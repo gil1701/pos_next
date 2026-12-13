@@ -12,6 +12,7 @@ Run via ``bench --site <site> run-tests --module pos_next.api.test_expenses``.
 """
 
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -741,7 +742,11 @@ class TestPOSExpenses(unittest.TestCase):
 	def test_validate_pos_expense_cancel_permission_requires_system_manager(
 		self, _mock_perms, _mock_roles, _mock_get_roles, _mock_throw
 	):
-		with self.assertRaisesRegex(RuntimeError, "Only System Managers"):
+		with (
+			patch("pos_next.api.expenses.is_required", return_value=False),
+			patch("pos_next.api.expenses._is_payment_admin", return_value=False),
+			self.assertRaisesRegex(RuntimeError, "Only System Managers"),
+		):
 			expenses.validate_pos_expense_cancel_permission(
 				"Test POS Profile", "other@example.com", "ACC-JV-0001"
 			)
@@ -762,7 +767,10 @@ class TestPOSExpenses(unittest.TestCase):
 		self, _mock_is_admin, _mock_perms, _mock_roles, mock_session, _mock_throw, _mock_has_permission
 	):
 		mock_session.user = "cashier@example.com"
-		with self.assertRaisesRegex(RuntimeError, "Only System Managers"):
+		with (
+			patch("pos_next.api.expenses.is_required", return_value=False),
+			self.assertRaisesRegex(RuntimeError, "Only System Managers"),
+		):
 			expenses.validate_pos_expense_cancel_permission(
 				"Test POS Profile", "other@example.com", "ACC-JV-0001"
 			)
@@ -788,8 +796,18 @@ class TestPOSExpenses(unittest.TestCase):
 	def test_get_pos_expense_cancel_permissions_for_non_admin(
 		self, _mock_get_value, _mock_roles, _mock_is_admin
 	):
-		perms = expenses.get_pos_expense_cancel_permissions("Test POS Profile")
+		with patch("pos_next.api.expenses.is_required", return_value=False):
+			perms = expenses.get_pos_expense_cancel_permissions("Test POS Profile")
 		self.assertEqual(perms, {"allow_cancel": 1, "can_cancel": 0})
+
+	@patch("pos_next.api.expenses._is_payment_admin", return_value=False)
+	@patch("pos_next.api.expenses.is_required", return_value=True)
+	@patch("pos_next.api.expenses.frappe.db.get_value", return_value=1)
+	def test_get_pos_expense_cancel_permissions_exposes_gated_action(
+		self, _mock_get_value, _mock_required, _mock_is_admin
+	):
+		perms = expenses.get_pos_expense_cancel_permissions("Test POS Profile")
+		self.assertEqual(perms, {"allow_cancel": 1, "can_cancel": 1})
 
 	@patch("pos_next.api.expenses.frappe.db.sql")
 	def test_get_pos_expenses_reads_credit_amounts(self, mock_sql):
@@ -1088,14 +1106,18 @@ class TestOfflineExpenseDedup(unittest.TestCase):
 		self.assertTrue(result["duplicate_prevented"])
 		mock_create.assert_not_called()
 
+	@patch(
+		"pos_next.api.expenses.frappe.utils.now_datetime",
+		return_value=datetime(2026, 9, 10, 12, 0, 0),
+	)
 	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
 	@patch("pos_next.api.expenses.frappe.db.get_value")
-	def test_create_offline_id_in_progress_throws(self, mock_get_value, _mock_throw):
+	def test_create_offline_id_in_progress_throws(self, mock_get_value, _mock_throw, _mock_now):
 		mock_get_value.return_value = frappe._dict(
 			name="OES-PENDING",
 			journal_entry="",
 			status="Pending",
-			modified=frappe.utils.now_datetime(),
+			modified=datetime(2026, 9, 10, 11, 59, 0),
 		)
 
 		with self.assertRaisesRegex(RuntimeError, "currently being processed"):
@@ -1118,9 +1140,11 @@ class TestOfflineExpenseDedup(unittest.TestCase):
 			status="Synced",
 			modified="2026-09-10 12:00:00",
 		)
-		mock_get_doc.return_value = SimpleNamespace(
+		mock_get_doc.return_value = frappe._dict(
 			name="ACC-JV-CANCELLED",
 			docstatus=2,
+			posa_expense_account="Travel Expenses - TC",
+			posa_expense_category="Taxi",
 			posa_expense_amount=25,
 		)
 
@@ -1145,9 +1169,11 @@ class TestOfflineExpenseDedup(unittest.TestCase):
 			status="Cancelled",
 			modified="2026-09-10 12:00:00",
 		)
-		mock_get_doc.return_value = SimpleNamespace(
+		mock_get_doc.return_value = frappe._dict(
 			name="ACC-JV-CANCELLED",
 			docstatus=2,
+			posa_expense_account="Travel Expenses - TC",
+			posa_expense_category="Taxi",
 			posa_expense_amount=25,
 		)
 

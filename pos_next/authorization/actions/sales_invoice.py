@@ -20,6 +20,7 @@ from frappe.utils import flt
 from pos_next.authorization.registry import Action, register
 
 ACTION_SALES_INVOICE_RETURN = "Sales Invoice Return"
+ACTION_SALES_INVOICE_DEBIT_NOTE = "Sales Invoice Debit Note"
 ACTION_RETURN_WITHOUT_INVOICE = "Sales Return Without Invoice"
 
 SALES_INVOICE = "Sales Invoice"
@@ -31,6 +32,10 @@ def _is_return_against_invoice(doc) -> bool:
 
 def _is_return_without_invoice(doc) -> bool:
 	return bool(doc.get("is_return")) and not doc.get("return_against")
+
+
+def _is_debit_note(doc) -> bool:
+	return bool(doc.get("is_debit_note")) and not bool(doc.get("is_return"))
 
 
 register(
@@ -54,6 +59,19 @@ register(
 		binding=lambda ctx: {
 			"pos_profile": ctx.get("pos_profile"),
 			"customer": ctx.get("customer"),
+			"amount": flt(ctx.get("amount")),
+		},
+	)
+)
+
+register(
+	Action(
+		name=ACTION_SALES_INVOICE_DEBIT_NOTE,
+		doctype=SALES_INVOICE,
+		applies=_is_debit_note,
+		binding=lambda ctx: {
+			"pos_profile": ctx.get("pos_profile"),
+			"return_against": ctx.get("return_against"),
 			"amount": flt(ctx.get("amount")),
 		},
 	)

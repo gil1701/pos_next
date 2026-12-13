@@ -4,9 +4,9 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
-MODE_OF_PAYMENT_FIELD = "posnext_dgii_payment_method"
+MODE_OF_PAYMENT_FIELD = "dgii_encf_payment_method"
 PAYMENT_ENTRY_FIELD = "dgii_payment_method"
-INVOICE_PAYMENT_FIELD = "dgii_payment_method"
+INVOICE_PAYMENT_FIELD = "dgii_encf_payment_method"
 
 PAYMENT_METHOD_OPTIONS = (
 	"Efectivo",
@@ -96,14 +96,14 @@ def apply_sales_invoice_payment_classifications(invoice):
 	if not _has_field("Sales Invoice Payment", INVOICE_PAYMENT_FIELD):
 		if require_classification:
 			frappe.throw(
-				_("POS Next DGII payment fields are missing. Run bench migrate before submitting fiscal payments.")
+				_("dgii_encf payment fields are missing. Run bench migrate before submitting fiscal payments.")
 			)
 		return
 
 	mode_field_exists = _has_field("Mode of Payment", MODE_OF_PAYMENT_FIELD)
 	if require_classification and not mode_field_exists:
 		frappe.throw(
-			_("POS Next DGII payment settings are missing. Run bench migrate before submitting fiscal payments.")
+			_("dgii_encf payment settings are missing. Run bench migrate before submitting fiscal payments.")
 		)
 
 	methods_by_mode = {}

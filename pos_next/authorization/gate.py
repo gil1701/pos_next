@@ -35,7 +35,10 @@ def is_internal_context() -> bool:
 
 
 def is_pos_document(doc) -> bool:
-	return bool(doc.get("is_pos") or doc.get("pos_profile"))
+	flags = getattr(doc, "flags", {}) or {}
+	return bool(
+		doc.get("is_pos") or doc.get("pos_profile") or flags.get("pos_next_ecf_debit_note")
+	)
 
 
 def enforce_document(doc, method=None):
@@ -79,9 +82,10 @@ def context_from_doc(doc) -> dict:
 
 	as_dict = getattr(doc, "as_dict", None)
 
+	flags = getattr(doc, "flags", {}) or {}
 	return {
 		"doc": as_dict() if callable(as_dict) else dict(doc),
-		"pos_profile": doc.get("pos_profile"),
+		"pos_profile": doc.get("pos_profile") or flags.get("pos_next_ecf_debit_note_profile"),
 		"customer": doc.get("customer"),
 		"return_against": doc.get("return_against"),
 		"amount": abs(flt(doc.get("grand_total"))),

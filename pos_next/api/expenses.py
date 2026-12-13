@@ -22,7 +22,7 @@ from frappe.utils import cint, cstr, flt, getdate, today
 
 from pos_next.authorization import grants
 from pos_next.authorization.actions.pos_expense import ACTION_VOID_POS_EXPENSE
-from pos_next.authorization.gate import enforce_context
+from pos_next.authorization.gate import enforce_context, is_required
 
 EXPENSE_ACCOUNT_PAGE_LENGTH = 50
 
@@ -66,7 +66,7 @@ def get_expense_dialog_data(pos_profile, pos_opening_shift):
 		"remaining_expense_amount": remaining_expense_amount,
 		"allow_cancel": cancel_perms["allow_cancel"],
 		"can_cancel": cancel_perms["can_cancel"],
-		"can_manage_payments": cancel_perms["can_cancel"],
+		"can_manage_payments": int(bool(cancel_perms["can_cancel"] and _is_payment_admin())),
 		"max_file_size": get_max_file_size(),
 	}
 
@@ -394,7 +394,6 @@ def cancel_pos_expense(journal_entry, pos_opening_shift, pos_profile, authorizat
 	if not journal_entry:
 		frappe.throw(_("Journal Entry is required"))
 
-	_require_payment_admin()
 	validate_pos_expense_enabled(pos_profile)
 	shift = validate_open_shift(pos_opening_shift, pos_profile, allow_admin=True)
 
@@ -819,11 +818,12 @@ def validate_expense_account(expense_account, company, pos_profile=None):
 
 
 def validate_pos_expense_cancel_permission(pos_profile, je_owner, journal_entry):
-	"""Allow only administrators to reverse a POS expense when the profile permits it."""
+	"""Allow admins, or actions gated by an explicit authorization rule."""
 	perms = get_pos_expense_cancel_permissions(pos_profile)
 	if not perms["allow_cancel"]:
 		frappe.throw(_("Cancelling POS expenses is not allowed for this POS Profile"))
-	_require_payment_admin()
+	if not _is_payment_admin() and not is_required(ACTION_VOID_POS_EXPENSE, pos_profile):
+		_require_payment_admin()
 
 
 def get_pos_expense_cancel_permissions(pos_profile):
@@ -831,7 +831,15 @@ def get_pos_expense_cancel_permissions(pos_profile):
 	allow_cancel = cint(frappe.db.get_value("POS Profile", pos_profile, "posa_allow_cancel_pos_expense"))
 	return {
 		"allow_cancel": allow_cancel,
-		"can_cancel": int(bool(allow_cancel and _is_payment_admin())),
+		"can_cancel": int(
+			bool(
+				allow_cancel
+				and (
+					_is_payment_admin()
+					or is_required(ACTION_VOID_POS_EXPENSE, pos_profile)
+				)
+			)
+		),
 	}
 
 

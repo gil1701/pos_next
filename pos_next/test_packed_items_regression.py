@@ -31,6 +31,7 @@ def _sales_invoice_bundle_context():
 	if frappe.db.exists("Warehouse", "_Test Warehouse - _TC"):
 		return SimpleNamespace(
 			company="_Test Company",
+			currency=frappe.get_cached_value("Company", "_Test Company", "default_currency"),
 			warehouse="_Test Warehouse - _TC",
 			customer="_Test Customer",
 			debit_to="Debtors - _TC",
@@ -83,6 +84,7 @@ def _sales_invoice_bundle_context():
 
 	return SimpleNamespace(
 		company=company,
+		currency=comp.default_currency,
 		warehouse=warehouse,
 		customer=customer,
 		debit_to=debit_to,
@@ -147,6 +149,8 @@ class TestPackedItemsNoDuplicates(FrappeTestCase):
 			company=ctx.company,
 			customer=ctx.customer,
 			debit_to=ctx.debit_to,
+			currency=ctx.currency,
+			conversion_rate=1,
 			income_account=ctx.income_account,
 			expense_account=ctx.expense_account,
 			cost_center=ctx.cost_center,
@@ -197,6 +201,8 @@ class TestPackedItemsNoDuplicates(FrappeTestCase):
 		si.company = ctx.company
 		si.customer = ctx.customer
 		si.debit_to = ctx.debit_to
+		si.currency = ctx.currency
+		si.conversion_rate = 1
 		si.update_stock = 1
 		si.posting_date = nowdate()
 		si.naming_series = ctx.naming_series

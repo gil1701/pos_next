@@ -105,6 +105,36 @@ class TestPosEcfToggle(unittest.TestCase):
 
 		feature_control.is_electronic_invoicing_enabled.assert_called_once_with("Company A")
 
+	def test_submission_rechecks_current_sequence_availability(self):
+		invoice = FakeInvoice(
+			company="Company A",
+			is_pos=1,
+			is_return=0,
+			docstatus=0,
+			pos_profile="POS Profile A",
+			customer="Customer A",
+			grand_total=100,
+			dgii_ecf_type="31",
+		)
+		fake_frappe = SimpleNamespace(
+			db=SimpleNamespace(exists=Mock(return_value=True)),
+			get_meta=Mock(return_value=SimpleNamespace(has_field=Mock(return_value=True))),
+			get_installed_apps=Mock(return_value=["dgii_encf"]),
+			throw=Mock(side_effect=RuntimeError("No hay una secuencia DGII vigente")),
+		)
+
+		with (
+			patch.object(dgii, "frappe", fake_frappe),
+			patch.object(dgii, "_", side_effect=lambda message: message),
+			patch.object(dgii, "is_pos_ecf_enabled", return_value=True) as enabled_check,
+			patch.object(dgii, "_available_sequences", return_value=set()) as available_sequences,
+			self.assertRaisesRegex(RuntimeError, "No hay una secuencia DGII vigente"),
+		):
+			dgii.apply_pos_ecf_fields(invoice, {"dgii_ecf_type": "31"})
+
+		enabled_check.assert_called_once_with("POS Profile A", company="Company A")
+		available_sequences.assert_called_once_with("Company A")
+
 	def test_global_pause_clears_unissued_ordinary_invoice_fields_without_sequence_lookup(self):
 		invoice = FakeInvoice(
 			company="Company A",

@@ -9,7 +9,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from pos_next import install
 from pos_next.api import dgii_payments
 
 
@@ -27,6 +26,8 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 			meta.has_field.side_effect = lambda fieldname: (
 				(fieldname == dgii_payments.MODE_OF_PAYMENT_FIELD)
 				if doctype == "Mode of Payment"
+				else (fieldname == dgii_payments.INVOICE_PAYMENT_FIELD)
+				if doctype == "Sales Invoice Payment"
 				else (fieldname == dgii_payments.PAYMENT_ENTRY_FIELD)
 			)
 			return meta
@@ -62,7 +63,7 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
 
 		self.assertEqual(invoice["payments"][0]["amount"], 100)
-		self.assertEqual(invoice["payments"][0]["dgii_payment_method"], "Efectivo")
+		self.assertEqual(invoice["payments"][0]["dgii_encf_payment_method"], "Efectivo")
 		self.assertEqual(invoice["grand_total"], 100)
 
 	def test_mixed_payments_keep_individual_amounts_and_categories(self):
@@ -79,7 +80,7 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
 
 		self.assertEqual(
-			[(row["amount"], row["dgii_payment_method"]) for row in invoice["payments"]],
+			[(row["amount"], row["dgii_encf_payment_method"]) for row in invoice["payments"]],
 			[
 				(25, "Efectivo"),
 				(50, "Tarjeta de crédito"),
@@ -88,8 +89,8 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 		)
 		category_totals = {}
 		for row in invoice["payments"]:
-			category_totals[row["dgii_payment_method"]] = (
-				category_totals.get(row["dgii_payment_method"], 0) + row["amount"]
+			category_totals[row["dgii_encf_payment_method"]] = (
+				category_totals.get(row["dgii_encf_payment_method"], 0) + row["amount"]
 			)
 		self.assertEqual(category_totals, {"Efectivo": 25, "Tarjeta de crédito": 50, "Transferencia": 25})
 
@@ -106,7 +107,7 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
 
 		self.assertEqual(invoice["payments"], [
-			{"mode_of_payment": "Debit Card", "amount": 40, "dgii_payment_method": "Tarjeta de débito"}
+			{"mode_of_payment": "Debit Card", "amount": 40, "dgii_encf_payment_method": "Tarjeta de débito"}
 		])
 		self.assertEqual(invoice["outstanding_amount"], 60)
 		self.assertEqual(sum(row["amount"] for row in invoice["payments"]), invoice["paid_amount"])
@@ -292,7 +293,7 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 
 		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
 
-		self.assertIsNone(invoice["payments"][0]["dgii_payment_method"])
+		self.assertIsNone(invoice["payments"][0].get("dgii_encf_payment_method"))
 
 	def test_paused_ecf_invoice_without_fiscal_type_keeps_standard_payment_flow(self):
 		invoice = {
@@ -304,26 +305,15 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 
 		dgii_payments.apply_sales_invoice_payment_classifications(invoice)
 
-		self.assertIsNone(invoice["payments"][0]["dgii_payment_method"])
+		self.assertIsNone(invoice["payments"][0].get("dgii_encf_payment_method"))
 
-	def test_install_creates_explicit_mapping_and_payment_row_fields(self):
-		self.fake_frappe.db.exists = Mock(return_value=True)
-		with (
-			patch.object(install, "frappe", self.fake_frappe),
-			patch("frappe.custom.doctype.custom_field.custom_field.create_custom_fields") as create_fields,
-		):
-			install.ensure_dgii_payment_classification_fields()
-
-		fields_by_doctype = create_fields.call_args.args[0]
-		mode_field = fields_by_doctype["Mode of Payment"][0]
-		invoice_payment_field = fields_by_doctype["Sales Invoice Payment"][0]
-		self.assertEqual(mode_field["fieldname"], dgii_payments.MODE_OF_PAYMENT_FIELD)
-		self.assertEqual(
-			mode_field["options"].splitlines(), list(dgii_payments.PAYMENT_METHOD_OPTIONS)
+	def test_pos_install_does_not_create_duplicate_dgii_payment_fields(self):
+		install_source = (Path(__file__).resolve().parents[1] / "install.py").read_text(
+			encoding="utf-8"
 		)
-		self.assertEqual(invoice_payment_field["fieldname"], "dgii_payment_method")
-		self.assertEqual(invoice_payment_field["fieldtype"], "Select")
-		self.assertEqual(invoice_payment_field["read_only"], 1)
+
+		self.assertNotIn("ensure_dgii_payment_classification_fields", install_source)
+		self.assertNotIn("posnext_dgii_payment_method", install_source)
 
 	def test_initial_pos_checkout_does_not_create_payment_entries(self):
 		app_root = Path(__file__).resolve().parents[2]

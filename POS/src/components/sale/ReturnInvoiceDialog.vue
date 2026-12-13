@@ -1,5 +1,11 @@
 <template>
-	<Dialog v-model="showDialog" :options="{ title: __('Create Return Invoice'), size: '5xl' }">
+	<Dialog
+		v-model="showDialog"
+		:options="{
+			title: isDebitNote ? __('Create Debit Note') : __('Create Return Invoice'),
+			size: '5xl',
+		}"
+	>
 		<template #body-content>
 			<div class="flex flex-col gap-4">
 				<!-- Offline Mode Warning -->
@@ -16,9 +22,13 @@
 						<h4 class="text-sm font-bold text-amber-900">{{ __("Offline Mode") }}</h4>
 						<p class="text-xs text-amber-700 mt-1">
 							{{
-								__(
-									"Return invoices cannot be processed while offline. Please connect to the internet to search for invoices and create returns."
-								)
+								isDebitNote
+									? __(
+										"Debit notes cannot be processed while offline. Please connect to the internet to search for invoices and create notes."
+									)
+									: __(
+										"Return invoices cannot be processed while offline. Please connect to the internet to search for invoices and create returns."
+									)
 							}}
 						</p>
 					</div>
@@ -26,8 +36,19 @@
 
 				<!-- Recent Invoices List -->
 				<div>
+					<label class="block text-sm text-start font-medium text-gray-700 mb-2">
+						{{ __("Fiscal note type") }}
+					</label>
+					<select
+						v-model="noteType"
+						:disabled="returnModal.visible"
+						class="w-full mb-3 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+					>
+						<option value="34">{{ __("e-CF 34 — Credit note / return") }}</option>
+						<option value="33">{{ __("e-CF 33 — Debit note") }}</option>
+					</select>
 					<label class="block text-sm text-start font-medium text-gray-700 mb-3">
-						{{ __("Select Invoice to Return") }}
+						{{ isDebitNote ? __("Select Original Invoice") : __("Select Invoice to Return") }}
 					</label>
 
 					<!-- Smart Search Input with Autocomplete -->
@@ -74,16 +95,12 @@
 
 							<!-- Autocomplete Suggestions Dropdown -->
 							<div
-								v-if="
-									showSuggestions &&
-									(searchSuggestions.length > 0 ||
-										searchInvoiceByNumberResource.loading)
-								"
+								v-if="showSuggestions && (searchSuggestions.length > 0 || invoiceSearchLoading)"
 								class="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-64 overflow-y-auto"
 							>
 								<!-- Loading indicator for server search -->
 								<div
-									v-if="searchInvoiceByNumberResource.loading"
+									v-if="invoiceSearchLoading"
 									class="px-3 py-2 flex items-center gap-2 text-blue-600 bg-blue-50"
 								>
 									<FeatherIcon name="loader" class="w-4 h-4 animate-spin" />
@@ -163,8 +180,8 @@
 						</div>
 						<Button
 							variant="subtle"
-							@click="loadInvoicesResource.reload()"
-							:loading="loadInvoicesResource.loading"
+							@click="loadInvoiceSources()"
+							:loading="invoiceSourceLoading"
 							:disabled="isOffline"
 							:title="isOffline ? __('Refresh unavailable offline') : __('Refresh')"
 						>
@@ -173,7 +190,7 @@
 					</div>
 
 					<!-- Loading State - Skeleton Loader -->
-					<div v-if="loadInvoicesResource.loading" class="flex flex-col gap-2 pe-2">
+					<div v-if="invoiceSourceLoading" class="flex flex-col gap-2 pe-2">
 						<div
 							v-for="i in 4"
 							:key="i"
@@ -212,7 +229,7 @@
 						<div
 							v-for="invoice in filteredInvoiceList"
 							:key="invoice.name"
-							@click="openReturnModal(invoice)"
+							@click="selectInvoice(invoice)"
 							class="bg-white border border-gray-200 rounded-lg p-3 hover:border-blue-400 hover:bg-blue-50/30 cursor-pointer transition-all"
 						>
 							<div class="flex items-start justify-between gap-3">
@@ -254,10 +271,7 @@
 						</div>
 						<!-- Searching Indicator -->
 						<div
-							v-if="
-								searchInvoiceByNumberResource.loading &&
-								filteredInvoiceList.length === 0
-							"
+							v-if="invoiceSearchLoading && filteredInvoiceList.length === 0"
 							class="text-center py-12"
 						>
 							<div
@@ -278,7 +292,7 @@
 						<!-- Enhanced Empty State -->
 						<div
 							v-else-if="
-								!loadInvoicesResource.loading && filteredInvoiceList.length === 0
+								!invoiceSourceLoading && filteredInvoiceList.length === 0
 							"
 							class="text-center py-12"
 						>
@@ -308,7 +322,9 @@
 									{{
 										invoiceListFilter.trim()
 											? __("No invoices found")
-											: __("No recent invoices to return")
+											: isDebitNote
+												? __("No recent invoices with e-CF")
+												: __("No recent invoices to return")
 									}}
 								</p>
 								<p class="text-xs text-gray-500 text-center">
@@ -317,7 +333,9 @@
 											? __(
 													"Try a different search term or check the invoice number"
 											  )
-											: __("Type an invoice number to search all invoices")
+											: isDebitNote
+												? __("Search for an invoice with an associated e-CF")
+												: __("Type an invoice number to search all invoices")
 									}}
 								</p>
 							</template>
@@ -334,7 +352,13 @@
 	</Dialog>
 
 	<!-- Return Process Modal -->
-	<Dialog v-model="returnModal.visible" :options="{ title: __('Process Return'), size: '5xl' }">
+	<Dialog
+		v-model="returnModal.visible"
+		:options="{
+			title: isDebitNote ? __('Process Debit Note') : __('Process Return'),
+			size: '5xl',
+		}"
+	>
 		<template #body-content>
 			<div class="flex flex-col gap-4">
 				<!-- Invoice Details -->
@@ -434,7 +458,7 @@
 						class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-3 gap-2"
 					>
 						<label class="text-sm font-medium text-gray-700 text-start">
-							{{ __("Select Items to Return") }}
+							{{ isDebitNote ? __("Select Lines to Adjust") : __("Select Items to Return") }}
 						</label>
 						<div class="flex gap-2 self-end sm:self-auto">
 							<Button size="sm" variant="subtle" @click="selectAllFilteredItems">
@@ -466,7 +490,7 @@
 
 					<div class="flex flex-col gap-2 max-h-96 overflow-y-auto pe-2">
 						<p
-							v-if="originalInvoice && !originalInvoice.itbis_refund_allowed"
+							v-if="!isDebitNote && originalInvoice && !originalInvoice.itbis_refund_allowed"
 							class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
 						>
 							{{
@@ -520,9 +544,9 @@
 									@click.stop
 								>
 									<span class="text-xs font-medium text-gray-600">{{
-										__("Return Qty:")
+										isDebitNote ? __("Adjustment Qty:") : __("Return Qty:")
 									}}</span>
-									<div class="flex items-center gap-1.5">
+										<div class="flex items-center gap-1.5">
 										<button
 											type="button"
 											@click.stop="decrementReturnQuantity(item)"
@@ -533,7 +557,7 @@
 										</button>
 										<input
 											v-model.number="item.return_qty"
-											:max="item.quantity"
+											:max="isDebitNote ? undefined : item.quantity"
 											:disabled="!item.selected"
 											type="number"
 											min="1"
@@ -546,31 +570,39 @@
 											type="button"
 											@click.stop="incrementReturnQuantity(item)"
 											:disabled="
-												!item.selected || item.return_qty >= item.quantity
+												!item.selected || (!isDebitNote && item.return_qty >= item.quantity)
 											"
 											class="flex-shrink-0 w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 active:bg-gray-300 text-gray-700 font-bold text-lg transition-colors flex items-center justify-center border border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
 										>
 											+
 										</button>
 									</div>
-									<span class="text-xs font-semibold text-gray-700">{{
-										__("of {0}", [item.quantity], "item qty")
-									}}</span>
+										<span v-if="!isDebitNote" class="text-xs font-semibold text-gray-700">{{
+														__("of {0}", [item.quantity], "item qty")
+										}}</span>
 								</div>
 
 								<!-- Rate & Amount -->
 								<div class="text-center min-w-[100px]">
 									<p class="text-sm font-bold text-gray-900">
 										{{
-											formatCurrency(
-												getRefundUnitAmount(
-													item,
-													originalInvoice?.itbis_refund_allowed !== false
-												) * item.return_qty
-											)
+											formatCurrency(getPreviewLineAmount(item))
 										}}
 									</p>
+									<label v-if="isDebitNote" class="mt-1 block text-xs text-gray-600">
+										{{ __("Adjustment rate") }}
+										<input
+											v-model.number="item.rate"
+											@click.stop
+											type="number"
+											min="0.01"
+											step="0.01"
+											:disabled="!item.selected"
+											class="mt-1 w-24 px-2 py-1 border border-gray-300 rounded text-sm text-center"
+										/>
+									</label>
 									<p
+										v-if="!isDebitNote"
 										class="text-xs text-gray-500 mt-0.5 flex items-center gap-1 flex-wrap justify-center"
 									>
 										<span
@@ -641,11 +673,11 @@
 									<div class="flex items-center justify-between">
 										<span
 											class="text-xs font-medium text-gray-600 text-start"
-											>{{ __("Return Qty:") }}</span
+											>{{ isDebitNote ? __("Adjustment Qty:") : __("Return Qty:") }}</span
 										>
-										<span class="text-xs text-gray-500 text-end">{{
-											__("of {0}", [item.quantity], "item qty")
-										}}</span>
+						<span class="text-xs text-gray-500 text-end">{{
+							__("of {0}", [item.quantity], "item qty")
+						}}</span>
 									</div>
 									<div class="flex items-center gap-2">
 										<button
@@ -657,7 +689,7 @@
 										</button>
 										<input
 											v-model.number="item.return_qty"
-											:max="item.quantity"
+											:max="isDebitNote ? undefined : item.quantity"
 											:disabled="!item.selected"
 											type="number"
 											min="1"
@@ -669,7 +701,7 @@
 										<button
 											@click.stop="incrementReturnQuantity(item)"
 											:disabled="
-												!item.selected || item.return_qty >= item.quantity
+												!item.selected || (!isDebitNote && item.return_qty >= item.quantity)
 											"
 											class="flex-1 h-10 rounded-lg bg-white border-2 border-gray-300 flex items-center justify-center text-gray-700 active:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed font-bold text-xl"
 										>
@@ -688,15 +720,23 @@
 									<div class="text-end">
 										<p class="text-base font-bold text-gray-900">
 											{{
-												formatCurrency(
-													getRefundUnitAmount(
-														item,
-														originalInvoice?.itbis_refund_allowed !== false
-													) * item.return_qty
-												)
+												formatCurrency(getPreviewLineAmount(item))
 											}}
 										</p>
+										<label v-if="isDebitNote" class="block mt-2 text-xs text-gray-600">
+											{{ __("Adjustment rate") }}
+											<input
+												v-model.number="item.rate"
+												@click.stop
+												type="number"
+												min="0.01"
+												step="0.01"
+												:disabled="!item.selected"
+												class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-center"
+											/>
+										</label>
 										<p
+											v-if="!isDebitNote"
 											class="text-xs text-gray-500 flex items-center gap-1 flex-wrap justify-end"
 										>
 											<span
@@ -738,12 +778,12 @@
 						</div>
 					</div>
 					<p v-if="returnItems.length === 0" class="text-center py-8 text-gray-500">
-						{{ __("No items available for return") }}
+						{{ isDebitNote ? __("No invoice lines are available") : __("No items available for return") }}
 					</p>
 				</div>
 
 				<!-- Payment Methods Selection -->
-				<div v-if="selectedItems.length > 0">
+				<div v-if="selectedItems.length > 0 && !isDebitNote">
 					<!-- Credit Sale Return Notice -->
 					<div
 						v-if="isOriginalCreditSale"
@@ -1016,11 +1056,15 @@
 							name="corner-down-left"
 							class="w-5 h-5 text-red-600 flex-shrink-0"
 						/>
-						<h3 class="text-sm font-bold text-gray-900">{{ __("Return Summary") }}</h3>
+						<h3 class="text-sm font-bold text-gray-900">
+							{{ isDebitNote ? __("Debit Note Summary") : __("Return Summary") }}
+						</h3>
 					</div>
 					<div class="flex flex-col gap-2">
 						<div class="flex justify-between items-center">
-							<span class="text-sm text-gray-600">{{ __("Items to Return:") }}</span>
+							<span class="text-sm text-gray-600">
+								{{ isDebitNote ? __("Lines to Adjust:") : __("Items to Return:") }}
+							</span>
 							<span
 								class="px-2 py-1 bg-white rounded-lg text-sm font-bold text-gray-900 border border-red-200"
 								>{{ selectedItems.length }}</span
@@ -1057,22 +1101,23 @@
 					</div>
 				</div>
 
-				<!-- Return Reason -->
+				<!-- Note Reason -->
 				<div v-if="selectedItems.length > 0">
 					<label class="block text-sm font-medium text-gray-700 mb-2 text-start">
-						{{ __("Return Reason") }}
-						<span class="text-gray-400">({{ __("optional") }})</span>
+						{{ isDebitNote ? __("Reason for debit note") : __("Return Reason") }}
+						<span v-if="!isDebitNote" class="text-gray-400">({{ __("optional") }})</span>
+						<span v-else class="text-red-500">*</span>
 					</label>
 					<textarea
 						v-model="returnReason"
+						:maxlength="isDebitNote ? 90 : undefined"
 						rows="3"
-						:placeholder="
-							__(
-								'Enter reason for return (e.g., defective product, wrong item, customer request)...'
-							)
-						"
+						:placeholder="isDebitNote ? __('Explain the amount adjustment') : __('Enter reason for return (e.g., defective product, wrong item, customer request)...')"
 						class="w-full px-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-none"
 					></textarea>
+					<p v-if="isDebitNote" class="mt-1 text-xs text-gray-500 text-end">
+						{{ returnReason.length }}/90
+					</p>
 				</div>
 			</div>
 		</template>
@@ -1106,9 +1151,9 @@
 							:loading="isSubmitting"
 							class="flex-1 sm:flex-initial"
 						>
-							<span class="text-sm whitespace-nowrap">{{
-								__("Create Return")
-							}}</span>
+							<span class="text-sm whitespace-nowrap">
+								{{ isDebitNote ? __("Create Debit Note") : __("Create Return") }}
+							</span>
 						</Button>
 					</div>
 				</div>
@@ -1252,6 +1297,14 @@ const showDialog = computed({
 	get: () => props.modelValue,
 	set: (val) => emit("update:modelValue", val),
 });
+const noteType = ref("34");
+const isDebitNote = computed(() => noteType.value === "33");
+const invoiceSourceLoading = computed(
+	() => loadInvoicesResource.loading || loadDebitNoteSourcesResource.loading
+);
+const invoiceSearchLoading = computed(
+	() => searchInvoiceByNumberResource.loading || searchDebitNoteSourcesResource.loading
+);
 
 // State
 const originalInvoice = ref(null);
@@ -1334,6 +1387,33 @@ const searchInvoiceByNumberResource = createResource({
 	},
 	onError(error) {
 		console.error("Error searching invoice:", error);
+	},
+});
+
+const loadDebitNoteSourcesResource = createResource({
+	url: "pos_next.api.credit_notes.get_pos_debit_note_sources",
+	auto: false,
+	onSuccess(data) {
+		invoiceList.value = data || [];
+	},
+	onError(error) {
+		console.error("Error loading debit note source invoices:", error);
+		showError(extractErrorMessage(error, __("Failed to load invoices with e-CF")));
+	},
+});
+
+const searchDebitNoteSourcesResource = createResource({
+	url: "pos_next.api.credit_notes.get_pos_debit_note_sources",
+	auto: false,
+	onSuccess(data) {
+		if (data?.length) {
+			const existingNames = new Set(invoiceList.value.map((invoice) => invoice.name));
+			const newInvoices = data.filter((invoice) => !existingNames.has(invoice.name));
+			invoiceList.value = [...newInvoices, ...invoiceList.value];
+		}
+	},
+	onError(error) {
+		console.error("Error searching debit note source invoices:", error);
 	},
 });
 
@@ -1463,6 +1543,52 @@ const fetchInvoiceResource = createResource({
 	},
 });
 
+const fetchDebitNoteResource = createResource({
+	url: "pos_next.api.credit_notes.prepare_pos_debit_note",
+	auto: false,
+	onSuccess(data) {
+		if (!data) return;
+		preparedReturnDoc.value = data;
+		const source = data._original_invoice || {};
+		originalInvoice.value = {
+			name: source.name || data.return_against,
+			customer: source.customer || data.customer,
+			customer_name: source.customer_name || data.customer_name,
+			company: data.company,
+			posting_date: source.posting_date,
+			grand_total: source.grand_total,
+			docstatus: 1,
+			is_return: 0,
+			status: source.dgii_status || "N/A",
+			ecf_type: source.ecf_type,
+			encf: source.encf,
+			dgii_status: source.dgii_status,
+		};
+		returnItems.value = (data.items || []).map((item) => {
+			const quantity = Math.abs(Number(item.qty || 0));
+			return {
+				...item,
+				name: null,
+				quantity,
+				original_qty: quantity,
+				return_qty: 1,
+				selected: false,
+			};
+		});
+		returnReason.value = "";
+		refundPayments.value = [];
+		isOriginalCreditSale.value = false;
+		isPartiallyPaid.value = false;
+		originalPaidAmount.value = 0;
+		originalOutstandingAmount.value = 0;
+		addToCustomerCredit.value = false;
+		returnModal.visible = true;
+	},
+	onError(error) {
+		showError(extractErrorMessage(error, __("Failed to prepare the debit note")));
+	},
+});
+
 // Resource for submitting the return invoice to the server
 const createReturnResource = createResource({
 	url: "pos_next.api.invoices.submit_invoice",
@@ -1471,6 +1597,7 @@ const createReturnResource = createResource({
 		// This document was created by ERPNext's make_sales_return() and contains
 		// the sales_team entries from the original invoice.
 		const baseDoc = preparedReturnDoc.value || {};
+		const debitNote = isDebitNote.value;
 
 		const invoiceData = {
 			doctype: "Sales Invoice",
@@ -1478,13 +1605,18 @@ const createReturnResource = createResource({
 			posa_pos_opening_shift: props.posOpeningShift,
 			customer: baseDoc.customer || originalInvoice.value?.customer,
 			company: baseDoc.company || originalInvoice.value?.company,
-			is_return: 1,
+			is_return: debitNote ? 0 : 1,
+			is_debit_note: debitNote ? 1 : 0,
 			return_against: baseDoc.return_against || originalInvoice.value?.name,
 			// Setting to 0 ensures GL entries point to original invoice,
 			// which reduces its outstanding amount and updates its status
-			update_outstanding_for_self: 0,
-			is_pos: 1,
-			update_stock: 1,
+			update_outstanding_for_self: debitNote ? undefined : 0,
+			is_pos: debitNote ? 0 : 1,
+			update_stock: debitNote ? 0 : 1,
+			dgii_ecf_type: debitNote ? "33" : baseDoc.dgii_ecf_type,
+			dgii_modified_ecf_document: debitNote ? baseDoc.dgii_modified_ecf_document : undefined,
+			dgii_modification_code: debitNote ? "3 - Corrige los montos del NCF modificado" : undefined,
+			dgii_modification_reason: debitNote ? returnReason.value.trim() : undefined,
 			// Include sales_team from the prepared document.
 			// This ensures sales commission is reversed for the returned items.
 			sales_team:
@@ -1492,26 +1624,26 @@ const createReturnResource = createResource({
 					sales_person: member.sales_person,
 					allocated_percentage: member.allocated_percentage || 0,
 				})) || [],
-			// Build items array from user's selection with negative quantities for return
+			// Returns use negative quantities; debit notes add positive adjustment lines.
 			items: selectedItems.value.map((item) => ({
 				item_code: item.item_code,
 				item_name: item.item_name,
-				qty: -Math.abs(item.return_qty),
-				rate: item.rate,
+				qty: debitNote ? Math.abs(item.return_qty) : -Math.abs(item.return_qty),
+				rate: debitNote ? Number(item.rate) : item.rate,
 				warehouse: item.warehouse,
 				uom: item.uom,
 				conversion_factor: item.conversion_factor || 1,
 				// Link to original invoice item row for accurate return tracking in ERPNext
-				sales_invoice_item: item.name,
+				...(debitNote ? {} : { sales_invoice_item: item.name }),
 				// Preserve item-level sales person for commission reversal
 				sales_person: item.sales_person || null,
 			})),
 			// Flag to indicate return amount should be added to customer credit balance
-			add_to_customer_balance: addToCustomerCredit.value,
+			add_to_customer_balance: debitNote ? 0 : addToCustomerCredit.value,
 			// Payment amounts are negative for refunds
 			// If addToCustomerCredit is true, send empty payments array so outstanding stays negative
 			// This negative outstanding becomes customer credit balance
-			payments: addToCustomerCredit.value
+			payments: debitNote || addToCustomerCredit.value
 				? []
 				: refundPayments.value.map((payment) => ({
 						mode_of_payment: payment.mode_of_payment,
@@ -1540,20 +1672,29 @@ const createReturnResource = createResource({
 		isSubmitting.value = false;
 		emit("return-created", data);
 
-		// Reload the invoice list to remove fully returned invoices
-		loadInvoicesResource.reload();
+		// Refresh the source list after creating either fiscal note type.
+		loadInvoiceSources();
 
 		// Close return modal and go back to invoice list
 		closeReturnModal();
-		if (data.ecf_credit_note?.encf) {
+		const ecfNote = data.ecf_debit_note || data.ecf_credit_note;
+		if (ecfNote?.encf) {
 			showSuccess(
-				__("Return invoice {0} created; electronic credit note {1} generated", [
+				__(
+					isDebitNote.value
+						? "Debit note {0} created; electronic debit note {1} generated"
+						: "Return invoice {0} created; electronic credit note {1} generated",
+					[
 					data.name,
-					data.ecf_credit_note.encf,
+					ecfNote.encf,
 				])
 			);
 		} else {
-			showSuccess(__("Return invoice {0} created successfully", [data.name]));
+			showSuccess(
+				isDebitNote.value
+					? __("Debit note {0} created successfully", [data.name])
+					: __("Return invoice {0} created successfully", [data.name])
+			);
 		}
 	},
 	onError(error) {
@@ -1595,7 +1736,7 @@ watch(
 				checkValidityAndOpenModal(props.preselectedInvoice.name, true);
 			} else {
 				// Normal flow - show the invoice selection dialog
-				loadInvoicesResource.reload();
+				loadInvoiceSources();
 			}
 		} else {
 			resetForm();
@@ -1615,6 +1756,12 @@ watch(
 		}
 	}
 );
+
+watch(noteType, () => {
+	invoiceList.value = [];
+	invoiceListFilter.value = "";
+	if (showDialog.value) loadInvoiceSources();
+});
 
 // Clear search input when expired dialog closes
 watch(
@@ -1647,15 +1794,7 @@ const hasOpenShift = computed(() => Boolean(props.posOpeningShift));
 const returnTotal = computed(() =>
 	roundCurrency(
 		selectedItems.value.reduce(
-			(sum, item) =>
-				sum +
-				roundCurrency(
-					item.return_qty *
-						getRefundUnitAmount(
-							item,
-							originalInvoice.value?.itbis_refund_allowed !== false
-						)
-				),
+			(sum, item) => sum + roundCurrency(item.return_qty * getPreviewUnitAmount(item)),
 			0
 		)
 	)
@@ -1686,10 +1825,18 @@ const creditAdjustmentAmount = computed(() =>
 // Summary display helpers for the Return Summary section
 const showPartialBreakdown = computed(() => isPartiallyPaid.value && !isOriginalCreditSale.value);
 const summaryRefundLabel = computed(() =>
-	showPartialBreakdown.value ? "Cash Refund:" : "Refund Amount:"
+	isDebitNote.value
+		? "Debit Note Subtotal (before taxes):"
+		: showPartialBreakdown.value
+			? "Cash Refund:"
+			: "Refund Amount:"
 );
 const summaryRefundAmount = computed(() =>
-	showPartialBreakdown.value ? maxRefundableAmount.value : returnTotal.value
+	isDebitNote.value
+		? returnTotal.value
+		: showPartialBreakdown.value
+			? maxRefundableAmount.value
+			: returnTotal.value
 );
 
 // Cache RTL direction check (only needs to run once per session)
@@ -1701,6 +1848,15 @@ const paymentSelectStyle = {
 const canCreateReturn = computed(() => {
 	const hasSelectedItems = selectedItems.value.length > 0;
 	if (!hasSelectedItems || !hasOpenShift.value) return false;
+	if (isDebitNote.value) {
+		return (
+			returnReason.value.trim().length > 0 &&
+			returnReason.value.trim().length <= 90 &&
+			selectedItems.value.every(
+				(item) => Number(item.return_qty) > 0 && Number(item.rate) > 0
+			)
+		);
+	}
 	// Credit sale returns and "add to customer credit" returns don't need payment validation
 	if (isOriginalCreditSale.value || addToCustomerCredit.value) return true;
 
@@ -1772,16 +1928,24 @@ watch(normalizedSearchTerm, (searchTerm) => {
 
 	// Debounce server search
 	serverSearchTimeout = setTimeout(() => {
-		searchInvoiceByNumberResource.submit({
-			search_term: searchTerm,
-			pos_profile: props.posProfile,
-		});
+		if (isDebitNote.value) {
+			searchDebitNoteSourcesResource.submit({
+				search: searchTerm,
+				pos_profile: props.posProfile,
+			});
+		} else {
+			searchInvoiceByNumberResource.submit({
+				search_term: searchTerm,
+				pos_profile: props.posProfile,
+			});
+		}
 	}, SEARCH_DEBOUNCE_MS);
 });
 
 // Auto-populate payment amount when return total changes (single payment only)
 watch(returnTotal, (newTotal) => {
-	if (!returnModal.visible || !showDialog.value || isOriginalCreditSale.value) return;
+	if (isDebitNote.value || !returnModal.visible || !showDialog.value || isOriginalCreditSale.value)
+		return;
 	if (refundPayments.value.length !== 1 || newTotal <= 0) return;
 
 	refundPayments.value[0].amount = isPartiallyPaid.value
@@ -1824,13 +1988,40 @@ function closeErrorDialog() {
 }
 
 function normalizeItemQuantity(item) {
-	const maxQuantity = Number(item.quantity) || 0;
 	const currentQuantity = Number(item.return_qty);
 	const validQuantity = Number.isFinite(currentQuantity) ? currentQuantity : 1;
+	if (isDebitNote.value) {
+		item.return_qty = Math.max(0.001, validQuantity);
+		return;
+	}
+	const maxQuantity = Number(item.quantity) || 0;
 	item.return_qty = Math.max(1, Math.min(validQuantity, maxQuantity || validQuantity));
 }
 
+function getPreviewUnitAmount(item) {
+	if (isDebitNote.value) return Math.max(0, Number(item.rate) || 0);
+	return getRefundUnitAmount(item, originalInvoice.value?.itbis_refund_allowed !== false);
+}
+
+function getPreviewLineAmount(item) {
+	return roundCurrency((Number(item.return_qty) || 0) * getPreviewUnitAmount(item));
+}
+
+function loadInvoiceSources() {
+	if (!props.posProfile) return;
+	if (isDebitNote.value) {
+		loadDebitNoteSourcesResource.fetch({ pos_profile: props.posProfile, limit: 50 });
+	} else {
+		loadInvoicesResource.reload();
+	}
+}
+
 function validateSelectedItems() {
+	if (isDebitNote.value) {
+		return selectedItems.value.every(
+			(item) => Number(item.return_qty) > 0 && Number(item.rate) > 0
+		);
+	}
 	const invalidItems = selectedItems.value.filter((item) => item.return_qty > item.quantity);
 	if (!invalidItems.length) return true;
 
@@ -1948,12 +2139,27 @@ function openReturnModal(invoice) {
 	returnModal.visible = true;
 }
 
+function selectInvoice(invoice) {
+	if (isDebitNote.value) {
+		checkValidityAndOpenModal(invoice.name);
+		return;
+	}
+	openReturnModal(invoice);
+}
+
 /**
  * Check validity and open return modal if valid
  * @param {string} invoiceName - Invoice name to check
  * @param {boolean} fallbackOnError - If true, opens modal directly on validity check error
  */
 async function checkValidityAndOpenModal(invoiceName, fallbackOnError = false) {
+	if (isDebitNote.value) {
+		fetchDebitNoteResource.fetch({
+			invoice_name: invoiceName,
+			pos_profile: props.posProfile,
+		});
+		return;
+	}
 	try {
 		const validity = await checkInvoiceValidityResource.fetch({
 			invoice_name: invoiceName,
@@ -1982,6 +2188,14 @@ async function checkValidityAndOpenModal(invoiceName, fallbackOnError = false) {
 async function searchInvoiceDirectly() {
 	const searchTerm = normalizedSearchTerm.value;
 	if (!searchTerm || !looksLikeInvoiceNumber(searchTerm)) return;
+	if (isDebitNote.value) {
+		searchDebitNoteSourcesResource.submit({
+			search: searchTerm,
+			pos_profile: props.posProfile,
+			limit: 50,
+		});
+		return;
+	}
 	await checkValidityAndOpenModal(searchTerm, false);
 }
 
@@ -1995,7 +2209,7 @@ function closeReturnModal() {
 function selectAllFilteredItems() {
 	filteredReturnItems.value.forEach((item) => {
 		item.selected = true;
-		item.return_qty = item.quantity;
+		item.return_qty = isDebitNote.value ? 1 : item.quantity;
 	});
 }
 
@@ -2008,7 +2222,7 @@ function deselectAllItems() {
 function toggleItemSelection(item) {
 	item.selected = !item.selected;
 	if (item.selected && item.return_qty === 0) {
-		item.return_qty = item.quantity;
+		item.return_qty = isDebitNote.value ? 1 : item.quantity;
 	}
 }
 
@@ -2035,7 +2249,7 @@ function handleKeyboardShortcuts(event) {
 }
 
 function incrementReturnQuantity(item) {
-	if (item.return_qty < item.quantity) {
+	if (isDebitNote.value || item.return_qty < item.quantity) {
 		item.return_qty++;
 	}
 }
@@ -2062,7 +2276,11 @@ async function handleCreateReturn() {
 	submitError.value = "";
 
 	const returnAgainst = preparedReturnDoc.value?.return_against || originalInvoice.value?.name;
-	const action = returnAgainst ? "Sales Invoice Return" : "Sales Return Without Invoice";
+	const action = isDebitNote.value
+		? "Sales Invoice Debit Note"
+		: returnAgainst
+			? "Sales Invoice Return"
+			: "Sales Return Without Invoice";
 
 	authorizationToken.value = null;
 	awaitingAuthorization.value = true;

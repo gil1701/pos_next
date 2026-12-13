@@ -85,8 +85,34 @@ def build_invoice(profile: dict, items: list[dict], lines: int) -> dict:
 		"items": rows,
 		"payments": [{"mode_of_payment": "Cash", "amount": total}],
 		"is_pos": 1,
+		"posa_pos_opening_shift": _get_open_pos_shift(profile),
 		"update_stock": 1,
 	}
+
+
+def _get_open_pos_shift(profile) -> str:
+	user = frappe.session.user
+	shift_name = frappe.db.get_value(
+		"POS Opening Shift",
+		{"pos_profile": profile.name, "user": user, "status": "Open"},
+		"name",
+	)
+	if shift_name:
+		return shift_name
+
+	shift = frappe.get_doc(
+		{
+			"doctype": "POS Opening Shift",
+			"period_start_date": frappe.utils.now_datetime(),
+			"posting_date": frappe.utils.nowdate(),
+			"company": profile.company,
+			"pos_profile": profile.name,
+			"user": user,
+			"balance_details": [{"mode_of_payment": "Cash", "amount": 0}],
+		}
+	).insert(ignore_permissions=True)
+	shift.submit()
+	return shift.name
 
 
 class QueryCounter:

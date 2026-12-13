@@ -11,6 +11,7 @@ Handles credit sale operations including:
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_datetime, nowdate, today
 
 # Invoices whose negative outstanding counts as customer credit. Linked returns
@@ -55,24 +56,33 @@ def get_customer_balance(customer, company=None):
 		frappe.throw(_("Customer is required"))
 
 	try:
-		filters = {"customer": customer, "docstatus": 1, **({"company": company} if company else {})}
-		total = ["sum(outstanding_amount) as total"]
+		sales_invoice = frappe.qb.DocType("Sales Invoice")
+		filters = (sales_invoice.customer == customer) & (sales_invoice.docstatus == 1)
+		if company:
+			filters &= sales_invoice.company == company
 
 		# Positive outstanding (what customer owes)
 		total_outstanding = flt(
-			frappe.get_all(
-				"Sales Invoice", filters={**filters, "outstanding_amount": [">", 0]}, fields=total
-			)[0].total
+			frappe.qb.from_(sales_invoice)
+			.select(Sum(sales_invoice.outstanding_amount).as_("total"))
+			.where(filters & (sales_invoice.outstanding_amount > 0))
+			.run(as_dict=True)[0].total
 		)
 		# Negative outstanding (customer credit)
 		total_credit = abs(
 			flt(
-				frappe.get_all(
-					"Sales Invoice",
-					filters={**filters, "outstanding_amount": ["<", 0]},
-					or_filters=CUSTOMER_CREDIT_OR_FILTERS,
-					fields=total,
-				)[0].total
+				frappe.qb.from_(sales_invoice)
+				.select(Sum(sales_invoice.outstanding_amount).as_("total"))
+				.where(
+					filters
+					& (sales_invoice.outstanding_amount < 0)
+					& (
+						(sales_invoice.is_return == 0)
+						| sales_invoice.return_against.isnull()
+						| (sales_invoice.update_outstanding_for_self == 1)
+					)
+				)
+				.run(as_dict=True)[0].total
 			)
 		)
 

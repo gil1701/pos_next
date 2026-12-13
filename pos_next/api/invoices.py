@@ -2026,7 +2026,12 @@ def submit_invoice(invoice=None, data=None):
 			ecf_request_data = {**invoice, **data}
 			if dgii_customer_tax_id:
 				ecf_request_data["dgii_customer_tax_id"] = dgii_customer_tax_id
-			apply_pos_ecf_fields(invoice_doc, ecf_request_data)
+			if cint(invoice_doc.get("is_debit_note")) and not cint(invoice_doc.get("is_return")):
+				invoice_doc.flags.pos_next_ecf_debit_note = True
+				invoice_doc.flags.pos_next_ecf_debit_note_profile = pos_profile
+				invoice_doc.dgii_ecf_type = "33"
+			else:
+				apply_pos_ecf_fields(invoice_doc, ecf_request_data)
 			from pos_next.api.dgii_payments import apply_sales_invoice_payment_classifications
 
 			apply_sales_invoice_payment_classifications(invoice_doc)
@@ -2165,13 +2170,14 @@ def submit_invoice(invoice=None, data=None):
 		if invoice_doc.flags.get("pos_dgii_customer_created"):
 			result["_pos_dgii_customer_created"] = True
 			result["_pos_dgii_customer_name"] = invoice_doc.flags.get("pos_dgii_customer_name")
-		if str(invoice_doc.get("dgii_ecf_type") or "") == "34":
-			from pos_next.api.credit_notes import get_credit_note_print_data
+		ecf_type = str(invoice_doc.get("dgii_ecf_type") or "")
+		if ecf_type in {"33", "34"}:
+			from pos_next.api.credit_notes import get_ecf_note_print_data
 
-			credit_note_data = get_credit_note_print_data(invoice_doc.name)
-			result["ecf_credit_note"] = {
-				**credit_note_data,
-				"encf": credit_note_data.get("dgii_encf") or invoice_doc.get("dgii_encf"),
+			note_data = get_ecf_note_print_data(invoice_doc.name, ecf_type)
+			result[f"ecf_{'debit' if ecf_type == '33' else 'credit'}_note"] = {
+				**note_data,
+				"encf": note_data.get("dgii_encf") or invoice_doc.get("dgii_encf"),
 			}
 
 		# Include offline_id in response for client-side tracking
@@ -2226,10 +2232,11 @@ def get_invoice(invoice_name):
 	# Get invoice document
 	invoice = frappe.get_doc("Sales Invoice", invoice_name)
 	invoice_data = invoice.as_dict()
-	if invoice.get("is_return") and str(invoice.get("dgii_ecf_type") or "") == "34":
-		from pos_next.api.credit_notes import get_credit_note_print_data
+	ecf_type = str(invoice.get("dgii_ecf_type") or "")
+	if ecf_type in {"33", "34"}:
+		from pos_next.api.credit_notes import get_ecf_note_print_data
 
-		invoice_data.update(get_credit_note_print_data(invoice.name))
+		invoice_data.update(get_ecf_note_print_data(invoice.name, ecf_type))
 	return invoice_data
 
 

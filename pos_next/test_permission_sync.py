@@ -125,7 +125,6 @@ class TestPermissionSyncPlan(unittest.TestCase):
 		for setup_function in (
 			"ensure_ecf_dependency_setting",
 			"ensure_customer_dgii_fields",
-			"ensure_dgii_payment_classification_fields",
 			"ensure_dgii_registry_sync_defaults",
 			"sync_print_formats",
 			"setup_default_print_format",
@@ -133,6 +132,7 @@ class TestPermissionSyncPlan(unittest.TestCase):
 			with self.subTest(hook="after_install", setup=setup_function):
 				self.assertIn(setup_function, calls_by_hook["after_install"])
 				self.assertIn(setup_function, calls_by_hook["after_migrate"])
+		self.assertNotIn("ensure_dgii_payment_classification_fields", functions)
 
 		self.assertIn("sync_permission_matrix", calls_by_hook["after_sync"])
 		self.assertIn("ensure_ecf_dependency_setting", calls_by_hook["after_sync"])

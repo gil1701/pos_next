@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import frappe
 
 from pos_next.api import credit_notes
+from pos_next.authorization import gate, registry
 
 
 def make_fake_frappe():
@@ -246,43 +247,197 @@ class TestEcfCreditNotes(unittest.TestCase):
 
 		self.assertEqual(document.modification_code, credit_notes.MODIFICATION_CODE_FULL_ANNULMENT)
 
-	def test_existing_generated_xml_is_not_generated_twice(self):
-		invoice = frappe._dict(
-			doctype="Sales Invoice", name="RET-001", is_return=1, dgii_ecf_type="34"
+	def test_credit_note_xml_callback_is_removed_from_pos_emission(self):
+		from pos_next import hooks
+
+		self.assertFalse(hasattr(credit_notes, "generate_credit_note_xml"))
+		self.assertNotIn(
+			"pos_next.api.credit_notes.generate_credit_note_xml",
+			hooks.doc_events["Sales Invoice"]["on_submit"],
 		)
-		ecf_document = frappe._dict(name="E340000000001", ecf_type="34")
+
+	def test_pos_debit_note_preparation_uses_native_non_stock_document(self):
+		from dgii_encf.dgii_encf.doctype.ecf_document import debit_note_utils
+
+		doc = frappe._dict(
+			doctype="Sales Invoice",
+			is_debit_note=1,
+			is_return=0,
+			return_against="INV-001",
+			company="Company A",
+			customer="Customer A",
+			pos_profile="POS Profile A",
+			remarks="Ajuste de monto",
+			flags=frappe._dict(pos_next_ecf_debit_note=1),
+			items=[],
+		)
+		original = frappe._dict(
+			name="INV-001", docstatus=1, company="Company A", customer="Customer A"
+		)
+		original_ecf = frappe._dict(name="ECF-001", ecf_type="31")
 		fake_frappe = make_fake_frappe()
-		fake_frappe.db.get_value.return_value = "/private/generated.xml"
+		fake_frappe.db.get_value.return_value = "Company A"
+		fake_frappe.get_cached_doc.return_value = original
 
 		with (
 			patch.object(credit_notes, "frappe", fake_frappe),
 			patch.object(credit_notes, "_ecf_app_available", return_value=True),
-			patch.object(credit_notes, "_get_invoice_ecf_document", return_value=ecf_document),
+			patch.object(credit_notes, "_available_sequences", return_value={"33"}),
+			patch.object(credit_notes, "_get_invoice_ecf_document", return_value=original_ecf),
+			patch.object(debit_note_utils, "validate_debit_note_source"),
+			patch.object(
+				debit_note_utils,
+				"prepare_debit_note_document",
+				side_effect=lambda note, source, ecf: note.update(
+					{
+						"is_pos": 0,
+						"update_stock": 0,
+						"payments": [],
+						"pos_profile": None,
+					}
+				),
+			),
 		):
-			result = credit_notes.generate_credit_note_xml(invoice)
+			credit_notes.prepare_sales_invoice_debit_note(doc)
 
-		self.assertEqual(result, "E340000000001")
+		self.assertEqual(doc.dgii_ecf_type, "33")
+		self.assertEqual(doc.dgii_modified_ecf_document, "ECF-001")
+		self.assertEqual(doc.dgii_modification_code, credit_notes.MODIFICATION_CODE_AMOUNT)
+		self.assertEqual(doc.dgii_modification_reason, "Ajuste de monto")
+		self.assertEqual(doc.is_pos, 0)
+		self.assertEqual(doc.update_stock, 0)
+		self.assertEqual(doc.payments, [])
+		self.assertEqual(doc.flags.pos_next_ecf_debit_note_profile, "POS Profile A")
 
-	def test_missing_xml_uses_dgii_encf_local_generator(self):
-		from dgii_encf.dgii_encf.doctype.ecf_document import ecf_document as ecf_document_api
-
-		invoice = frappe._dict(
-			doctype="Sales Invoice", name="RET-001", is_return=1, dgii_ecf_type="34"
+	def test_debit_note_requires_reason_and_valid_sequence(self):
+		doc = frappe._dict(
+			doctype="Sales Invoice",
+			is_debit_note=1,
+			is_return=0,
+			return_against="INV-001",
+			company="Company A",
+			customer="Customer A",
+			pos_profile="POS Profile A",
+			flags=frappe._dict(pos_next_ecf_debit_note=1),
+			remarks="",
+			payments=[],
+			update_stock=0,
 		)
-		ecf_document = frappe._dict(name="E340000000001", ecf_type="34")
+		original = frappe._dict(
+			name="INV-001", docstatus=1, company="Company A", customer="Customer A"
+		)
+		original_ecf = frappe._dict(name="ECF-001", ecf_type="31")
 		fake_frappe = make_fake_frappe()
-		fake_frappe.db.get_value.side_effect = [None, "/private/generated.xml"]
+		fake_frappe.db.get_value.return_value = "Company A"
+		fake_frappe.get_cached_doc.return_value = original
 
 		with (
 			patch.object(credit_notes, "frappe", fake_frappe),
+			patch.object(credit_notes, "_", side_effect=lambda message: message),
 			patch.object(credit_notes, "_ecf_app_available", return_value=True),
-			patch.object(credit_notes, "_get_invoice_ecf_document", return_value=ecf_document),
-			patch.object(ecf_document_api, "generate_ecf_xml_for_document") as generate_xml,
+			patch.object(credit_notes, "_available_sequences", return_value=set()),
 		):
-			result = credit_notes.generate_credit_note_xml(invoice)
+			with self.assertRaisesRegex(ValueError, "No active DGII sequence"):
+				credit_notes._get_pos_debit_note_context(doc)
 
-		self.assertEqual(result, "E340000000001")
-		generate_xml.assert_called_once_with("E340000000001")
+		with (
+			patch.object(credit_notes, "frappe", fake_frappe),
+			patch.object(credit_notes, "_", side_effect=lambda message: message),
+		):
+			with self.assertRaisesRegex(ValueError, "Enter the reason"):
+				credit_notes._set_debit_note_invoice_fields(doc, original_ecf)
+
+		doc.dgii_modification_reason = "x" * 91
+		with (
+			patch.object(credit_notes, "frappe", fake_frappe),
+			patch.object(credit_notes, "_", side_effect=lambda message: message),
+		):
+			with self.assertRaisesRegex(ValueError, "cannot exceed 90 characters"):
+				credit_notes._set_debit_note_invoice_fields(doc, original_ecf)
+
+	def test_debit_note_rejects_source_from_another_company_or_customer(self):
+		for fieldname, value in (("company", "Company B"), ("customer", "Customer B")):
+			with self.subTest(fieldname=fieldname):
+				doc = frappe._dict(
+					doctype="Sales Invoice",
+					is_debit_note=1,
+					is_return=0,
+					return_against="INV-001",
+					company="Company A",
+					customer="Customer A",
+					pos_profile="POS Profile A",
+				)
+				original = frappe._dict(
+					name="INV-001", docstatus=1, company="Company A", customer="Customer A"
+				)
+				setattr(original, fieldname, value)
+				fake_frappe = make_fake_frappe()
+				fake_frappe.db.get_value.return_value = "Company A"
+				fake_frappe.get_cached_doc.return_value = original
+
+				with (
+					patch.object(credit_notes, "frappe", fake_frappe),
+					patch.object(credit_notes, "_", side_effect=lambda message: message),
+					patch.object(credit_notes, "_ecf_app_available", return_value=True),
+					patch.object(credit_notes, "_available_sequences", return_value={"33"}),
+				):
+					with self.assertRaisesRegex(ValueError, "same company and customer"):
+						credit_notes._get_pos_debit_note_context(doc)
+
+	def test_debit_note_validation_rejects_payments_and_stock_movements(self):
+		original = frappe._dict(
+			name="INV-001", docstatus=1, company="Company A", customer="Customer A"
+		)
+		original_ecf = frappe._dict(name="ECF-001", ecf_type="31")
+		for fieldname, value in (("payments", [frappe._dict(amount=10)]), ("update_stock", 1)):
+			with self.subTest(fieldname=fieldname):
+				doc = frappe._dict(
+					doctype="Sales Invoice",
+					is_debit_note=1,
+					is_return=0,
+					return_against="INV-001",
+					company="Company A",
+					customer="Customer A",
+					dgii_modification_reason="Monto adicional",
+					payments=[],
+					update_stock=0,
+					flags=frappe._dict(
+						pos_next_ecf_debit_note_profile="POS Profile A"
+					),
+				)
+				setattr(doc, fieldname, value)
+				fake_frappe = make_fake_frappe()
+
+				with (
+					patch.object(credit_notes, "frappe", fake_frappe),
+					patch.object(credit_notes, "_", side_effect=lambda message: message),
+					patch.object(credit_notes, "_get_pos_debit_note_context", return_value=(original, original_ecf)),
+				):
+					with self.assertRaisesRegex(ValueError, "cannot create POS payments or stock movements"):
+						credit_notes.validate_sales_invoice_debit_note(doc)
+
+	def test_debit_note_authorization_uses_its_own_action_and_profile_flag(self):
+		doc = frappe._dict(
+			doctype="Sales Invoice",
+			is_debit_note=1,
+			is_return=0,
+			return_against="INV-001",
+			grand_total=25,
+			flags=frappe._dict(
+				pos_next_ecf_debit_note=1,
+				pos_next_ecf_debit_note_profile="POS Profile A",
+			),
+		)
+		action = registry.get("Sales Invoice Debit Note")
+
+		self.assertTrue(gate.is_pos_document(doc))
+		self.assertTrue(action.applies(doc))
+		context = gate.context_from_doc(doc)
+		self.assertEqual(context["pos_profile"], "POS Profile A")
+		self.assertEqual(
+			action.binding(context),
+			{"pos_profile": "POS Profile A", "return_against": "INV-001", "amount": 25.0},
+		)
 
 	def test_print_data_contains_return_and_modified_ecf_references(self):
 		fake_frappe = make_fake_frappe()
@@ -332,6 +487,65 @@ class TestEcfCreditNotes(unittest.TestCase):
 		self.assertIn("si.pos_profile = %(pos_profile)s", fake_frappe.db.sql.call_args_list[0].args[0])
 		self.assertEqual(fake_frappe.db.sql.call_args_list[0].args[1]["pos_profile"], "POSNEXT")
 		self.assertEqual(fake_frappe.db.sql.call_args_list[0].args[1]["search"], "%E340000000001%")
+
+	def test_debit_note_sources_require_type_33_sequence_and_list_only_e_cf_invoices(self):
+		fake_frappe = make_fake_frappe()
+		fake_frappe.db.get_value.return_value = "Company A"
+		fake_frappe.db.exists.return_value = True
+		fake_frappe.db.sql.return_value = [
+			frappe._dict(name="SINV-001", ecf_type="31", status="Aceptado")
+		]
+		fake_frappe.session = SimpleNamespace(user="pos.cashier@example.test")
+
+		with (
+			patch.object(credit_notes, "frappe", fake_frappe),
+			patch.object(credit_notes, "_ecf_app_available", return_value=True),
+			patch.object(credit_notes, "_available_sequences", return_value={"33"}),
+		):
+			result = credit_notes.get_pos_debit_note_sources(
+				"POS Profile A", search="SINV-001", limit=500, start=-3
+			)
+
+		self.assertEqual(result[0].name, "SINV-001")
+		query, params = fake_frappe.db.sql.call_args.args
+		self.assertIn("ecf.ecf_type IN ('31', '32', '44', '45')", query)
+		self.assertIn("si.docstatus = 1", query)
+		self.assertEqual(params["company"], "Company A")
+		self.assertEqual(params["search"], "%SINV-001%")
+		self.assertEqual(params["limit"], 100)
+		self.assertEqual(params["start"], 0)
+
+	def test_debit_note_status_is_read_from_its_ecf_document(self):
+		fake_frappe = make_fake_frappe()
+		fake_frappe.get_all = Mock(
+			return_value=[
+				frappe._dict(
+					name="ECF-33-1",
+					encf="E330000000001",
+					dgii_status="Aceptado",
+					track_id="TRACK-33",
+					modified_ecf_document="ECF-31-1",
+					modified_ecf_encf="E310000000001",
+					modification_code="3",
+					modification_reason="Ajuste de monto",
+				)
+			]
+		)
+		fake_frappe.db.get_value.return_value = "SINV-ORIGINAL"
+
+		with (
+			patch.object(credit_notes, "frappe", fake_frappe),
+			patch.object(credit_notes, "_ecf_app_available", return_value=True),
+		):
+			result = credit_notes.get_debit_note_print_data("SINV-DEBIT")
+
+		self.assertEqual(result["dgii_encf"], "E330000000001")
+		self.assertEqual(result["dgii_ecf_track_id"], "TRACK-33")
+		self.assertEqual(result["dgii_modified_invoice"], "SINV-ORIGINAL")
+		self.assertEqual(
+			fake_frappe.get_all.call_args.kwargs["filters"],
+			{"sales_invoice": "SINV-DEBIT", "ecf_type": "33"},
+		)
 
 
 if __name__ == "__main__":

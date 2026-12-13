@@ -17,19 +17,17 @@ def _db(columns, doctypes=("Governorate", "District"), counts=None, linked=False
 	db = MagicMock()
 	db.exists.side_effect = lambda dt, name=None: name in doctypes
 	db.count.side_effect = lambda t: (counts or {}).get(t, 0)
+	db.table_exists.side_effect = lambda table: table in columns
+	db.has_column.side_effect = lambda table, column: column in columns.get(table, set())
+	db.get_value.return_value = "CUSTOM-FIELD-1"
+	db.get_all.side_effect = lambda *args, **kwargs: ["Other"] if linked else []
 	calls = []
 
 	def sql(query, *args, **kwargs):
 		params = args[0] if args else None
-		if "information_schema.tables" in query:
-			return [[1]] if params[3:] in columns else []
-		if "information_schema.columns" in query:
-			return [[1]] if params[1] in columns.get(params[0][3:], set()) else []
 		calls.append(query)
-		if "select count(*)" in query:
+		if "select count(*)" in query.lower():
 			return [[2]]
-		if "from `tabDocField`" in query or "from `tabCustom Field`" in query:
-			return [["Other"]] if linked else []
 		return []
 
 	db.sql.side_effect = sql
@@ -53,7 +51,8 @@ class TestRenameLocationDoctypes(unittest.TestCase):
 		self.assertEqual(len(inserts), 2)
 		self.assertIn("`tabPOS Governorate`", inserts[0])
 		self.assertIn("`tabPOS District`", inserts[1])
-		self.assertTrue(any("update `tabCustom Field`" in q for q in db.sql_calls))
+		db.set_value.assert_any_call("Custom Field", "CUSTOM-FIELD-1", "options", "POS Governorate")
+		db.set_value.assert_any_call("Custom Field", "CUSTOM-FIELD-1", "options", "POS District")
 		# District first: it links to Governorate
 		self.assertEqual([c.args[1] for c in fake.delete_doc.call_args_list], ["District", "Governorate"])
 		self.assertEqual(
@@ -83,7 +82,7 @@ class TestRenameLocationDoctypes(unittest.TestCase):
 		deletes = [q for q in db.sql_calls if q.startswith("delete from")]
 		self.assertEqual(len(deletes), 2)
 		for q in deletes:
-			self.assertIn("name in (select name from `tabPOS", q)
+			self.assertIn("name in (select name from (select name from `tabPOS", q)
 
 	def test_old_doctype_kept_when_row_count_exceeds_copies(self):
 		db = _db({**OLD_TABLES, **NEW_TABLES}, counts={**COUNTS, "Governorate": 5, "District": 5})

@@ -1,4 +1,4 @@
-"""POS integration for DGII electronic credit notes (e-CF type 34)."""
+"""POS integration for DGII electronic credit and debit notes."""
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
@@ -11,6 +11,7 @@ from pos_next.dgii_registry import normalize_tax_id
 
 
 CREDIT_NOTE_ECF_TYPE = "34"
+DEBIT_NOTE_ECF_TYPE = "33"
 SUPPORTED_SOURCE_ECF_TYPES = {"31", "32", "44", "45"}
 ACCEPTED_DGII_STATUSES = {"Aceptado", "Aceptado condicional"}
 MODIFICATION_CODE_AMOUNT = "3 - Corrige los montos del NCF modificado"
@@ -61,6 +62,70 @@ def _set_credit_note_invoice_fields(doc, original_ecf):
 			item.dgii_reference_quantity = None
 
 
+def _is_pos_debit_note(doc):
+	flags = getattr(doc, "flags", {}) or {}
+	return bool(
+		doc.doctype == "Sales Invoice"
+		and cint(doc.get("is_debit_note"))
+		and not cint(doc.get("is_return"))
+		and flags.get("pos_next_ecf_debit_note")
+	)
+
+
+def _get_pos_debit_note_context(doc, profile=None):
+	profile = profile or doc.get("pos_profile")
+	company = doc.get("company")
+	if not profile:
+		frappe.throw(_("A POS Profile is required to create an e-CF 33 debit note."))
+	profile_company = frappe.db.get_value("POS Profile", profile, "company")
+	if profile_company != company:
+		frappe.throw(_("The POS Profile must belong to the debit note company."))
+	if not is_pos_ecf_enabled(profile, company=company):
+		frappe.throw(_("Electronic invoicing must be enabled for this POS Profile and company."))
+	if not _ecf_app_available():
+		frappe.throw(_("Install and migrate dgii_encf before issuing an electronic debit note."))
+	if DEBIT_NOTE_ECF_TYPE not in _available_sequences(company, (DEBIT_NOTE_ECF_TYPE,)):
+		frappe.throw(_("No active DGII sequence is available for electronic debit notes (e-CF 33)."))
+
+	source_name = doc.get("return_against")
+	if not source_name:
+		frappe.throw(_("Select the original invoice for this electronic debit note."))
+	original = frappe.get_cached_doc("Sales Invoice", source_name)
+	if original.docstatus != 1 or original.get("is_return") or original.get("is_debit_note"):
+		frappe.throw(_("The original must be a submitted invoice, not another credit or debit note."))
+	if original.company != company or original.customer != doc.get("customer"):
+		frappe.throw(_("The debit note must use the same company and customer as the original invoice."))
+
+	original_ecf = _get_invoice_ecf_document(original.name)
+	if not original_ecf or str(original_ecf.ecf_type) not in SUPPORTED_SOURCE_ECF_TYPES:
+		frappe.throw(_("The original invoice must have a supported associated e-CF."))
+	try:
+		from dgii_encf.dgii_encf.doctype.ecf_document.debit_note_utils import (
+			validate_debit_note_source,
+		)
+
+		validate_debit_note_source(original, original_ecf)
+	except ValueError as error:
+		frappe.throw(_(str(error)))
+
+	flags = getattr(doc, "flags", None)
+	if flags is not None:
+		flags.pos_next_ecf_debit_note_profile = profile
+	return original, original_ecf
+
+
+def _set_debit_note_invoice_fields(doc, original_ecf):
+	doc.dgii_ecf_type = DEBIT_NOTE_ECF_TYPE
+	doc.dgii_modified_ecf_document = original_ecf.name
+	doc.dgii_modification_code = MODIFICATION_CODE_AMOUNT
+	reason = cstr(doc.get("dgii_modification_reason") or doc.get("remarks") or "").strip()
+	if not reason:
+		frappe.throw(_("Enter the reason for the electronic debit note."))
+	if len(reason) > 90:
+		frappe.throw(_("The electronic debit-note reason cannot exceed 90 characters."))
+	doc.dgii_modification_reason = reason
+
+
 def _ecf_app_available():
 	return (
 		"dgii_encf" in frappe.get_installed_apps()
@@ -109,6 +174,7 @@ def _get_invoice_ecf_document(invoice_name):
 		filters={"sales_invoice": invoice_name},
 		fields=[
 			"name",
+			"sales_invoice",
 			"ecf_type",
 			"encf",
 			"issue_date",
@@ -126,7 +192,12 @@ def _get_invoice_ecf_document(invoice_name):
 
 def prepare_sales_invoice_credit_note(doc, method=None):
 	"""Mark returns against an e-CF invoice as electronic credit notes."""
-	if doc.doctype != "Sales Invoice" or not doc.get("is_return") or not doc.get("return_against"):
+	if doc.doctype != "Sales Invoice":
+		return
+	if _is_pos_debit_note(doc):
+		prepare_sales_invoice_debit_note(doc)
+		return
+	if not doc.get("is_return") or not doc.get("return_against"):
 		return
 	if _is_return_ecf_disabled(doc):
 		_clear_unissued_return_ecf_fields(doc)
@@ -157,7 +228,12 @@ def prepare_sales_invoice_credit_note(doc, method=None):
 
 def validate_sales_invoice_credit_note(doc, method=None):
 	"""Validate the original accepted e-CF, buyer, and type-34 sequence before posting."""
-	if doc.doctype != "Sales Invoice" or not doc.get("is_return") or not doc.get("return_against"):
+	if doc.doctype != "Sales Invoice":
+		return
+	if _is_pos_debit_note(doc):
+		validate_sales_invoice_debit_note(doc)
+		return
+	if not doc.get("is_return") or not doc.get("return_against"):
 		return
 	if _is_return_ecf_disabled(doc):
 		_clear_unissued_return_ecf_fields(doc)
@@ -198,6 +274,44 @@ def validate_sales_invoice_credit_note(doc, method=None):
 		)
 
 
+def prepare_sales_invoice_debit_note(doc, method=None):
+	"""Prepare a POS debit note as a native, non-stock Sales Invoice."""
+	if not _is_pos_debit_note(doc):
+		return
+	profile = doc.get("pos_profile")
+	original, original_ecf = _get_pos_debit_note_context(doc, profile)
+	reason = cstr(doc.get("dgii_modification_reason") or doc.get("remarks") or "").strip()
+	from dgii_encf.dgii_encf.doctype.ecf_document.debit_note_utils import (
+		prepare_debit_note_document,
+	)
+
+	prepare_debit_note_document(doc, original.name, original_ecf.name)
+	doc.dgii_ecf_type = DEBIT_NOTE_ECF_TYPE
+	doc.dgii_modified_ecf_document = original_ecf.name
+	doc.dgii_modification_code = MODIFICATION_CODE_AMOUNT
+	doc.dgii_modification_reason = reason or None
+	if getattr(getattr(doc, "meta", None), "has_field", lambda fieldname: False)(
+		"posa_pos_opening_shift"
+	):
+		doc.posa_pos_opening_shift = None
+	if doc.flags:
+		doc.flags.pos_next_ecf_debit_note_profile = profile
+	_set_debit_note_invoice_fields(doc, original_ecf)
+
+
+def validate_sales_invoice_debit_note(doc, method=None):
+	"""Revalidate the POS profile, original e-CF, and type-33 sequence before submit."""
+	profile = getattr(doc, "flags", {}).get("pos_next_ecf_debit_note_profile")
+	original, original_ecf = _get_pos_debit_note_context(doc, profile)
+	_set_debit_note_invoice_fields(doc, original_ecf)
+	if cint(doc.get("update_stock")) or doc.get("payments"):
+		frappe.throw(_("An electronic debit note cannot create POS payments or stock movements."))
+	if str(doc.get("dgii_ecf_type") or "") != DEBIT_NOTE_ECF_TYPE:
+		frappe.throw(_("A POS debit note must use e-CF type 33."))
+	if doc.get("return_against") != original.name:
+		frappe.throw(_("The debit note must reference its original invoice."))
+
+
 def prepare_ecf_credit_note_document(doc, method=None):
 	"""Attach the original e-CF reference and required DGII modification details."""
 	if str(doc.get("ecf_type") or "") != CREDIT_NOTE_ECF_TYPE or not doc.get("sales_invoice"):
@@ -233,45 +347,26 @@ def prepare_ecf_credit_note_document(doc, method=None):
 	doc.modification_reason = reason[:90]
 
 
-def generate_credit_note_xml(doc, method=None):
-	"""Generate the unsigned e-CF 34 XML after ERPNext submits its return invoice."""
-	if (
-		doc.doctype != "Sales Invoice"
-		or not doc.get("is_return")
-		or str(doc.get("dgii_ecf_type") or "") != CREDIT_NOTE_ECF_TYPE
-	):
-		return None
-	if _is_return_ecf_disabled(doc):
-		return None
-	if not _ecf_app_available():
-		frappe.throw(_("Install and migrate dgii_encf before generating the electronic credit note."))
-
-	ecf_document = _get_invoice_ecf_document(doc.name)
-	if not ecf_document or str(ecf_document.ecf_type) != CREDIT_NOTE_ECF_TYPE:
-		frappe.throw(_("The electronic credit note record was not created for return invoice {0}.").format(doc.name))
-	if frappe.db.get_value("ECF Document", ecf_document.name, "generated_xml"):
-		return ecf_document.name
-
-	from dgii_encf.dgii_encf.doctype.ecf_document import ecf_document as ecf_document_api
-
-	generator = getattr(ecf_document_api, "generate_ecf_xml_for_document", None) or getattr(
-		ecf_document_api, "generate_ecf_xml", None
-	)
-	if not generator:
-		frappe.throw(_("The installed dgii_encf version does not expose an e-CF XML generator."))
-	generator(ecf_document.name)
-	if not frappe.db.get_value("ECF Document", ecf_document.name, "generated_xml"):
-		frappe.throw(_("The e-CF 34 XML was not generated for return invoice {0}.").format(doc.name))
-	return ecf_document.name
-
-
 def get_credit_note_print_data(invoice_name):
-	"""Return the modified invoice/e-CF labels needed by the local receipt fallback."""
+	"""Return note 34 data for existing local receipt consumers."""
+	return get_ecf_note_print_data(invoice_name, CREDIT_NOTE_ECF_TYPE)
+
+
+def get_debit_note_print_data(invoice_name):
+	"""Return note 33 data from its ECF Document for local receipt consumers."""
+	return get_ecf_note_print_data(invoice_name, DEBIT_NOTE_ECF_TYPE)
+
+
+def get_ecf_note_print_data(invoice_name, ecf_type=None):
+	"""Return note status and original e-CF reference from ECF Document."""
 	if not _ecf_app_available():
+		return {}
+	ecf_type = str(ecf_type or frappe.db.get_value("Sales Invoice", invoice_name, "dgii_ecf_type") or "")
+	if ecf_type not in {CREDIT_NOTE_ECF_TYPE, DEBIT_NOTE_ECF_TYPE}:
 		return {}
 	ecf_document = frappe.get_all(
 		"ECF Document",
-		filters={"sales_invoice": invoice_name, "ecf_type": CREDIT_NOTE_ECF_TYPE},
+		filters={"sales_invoice": invoice_name, "ecf_type": ecf_type},
 		fields=[
 			"name",
 			"encf",
@@ -301,6 +396,158 @@ def get_credit_note_print_data(invoice_name):
 		"dgii_ecf_status": note.dgii_status,
 		"dgii_ecf_track_id": note.track_id,
 	}
+
+
+def _assert_pos_profile_access(pos_profile):
+	has_profile_access = frappe.db.exists(
+		"POS Profile User", {"parent": pos_profile, "user": frappe.session.user}
+	)
+	if not has_profile_access and not frappe.has_permission("Sales Invoice", "read"):
+		frappe.throw(_("You do not have access to this POS Profile."), frappe.PermissionError)
+
+
+def _copy_child_rows(rows):
+	identity_fields = {
+		"name",
+		"parent",
+		"parentfield",
+		"parenttype",
+		"idx",
+		"docstatus",
+		"creation",
+		"modified",
+		"owner",
+		"modified_by",
+	}
+	return [
+		frappe._dict(
+			{
+				fieldname: value
+				for fieldname, value in (row.as_dict() if hasattr(row, "as_dict") else row).items()
+				if fieldname not in identity_fields
+			}
+		)
+		for row in rows or []
+	]
+
+
+@frappe.whitelist()
+def get_pos_debit_note_sources(pos_profile, search=None, limit=20, start=0):
+	"""List submitted source invoices that have an associated sales e-CF."""
+	if not pos_profile:
+		frappe.throw(_("POS Profile is required."))
+	_assert_pos_profile_access(pos_profile)
+	company = frappe.db.get_value("POS Profile", pos_profile, "company")
+	if not company or not is_pos_ecf_enabled(pos_profile, company=company):
+		frappe.throw(_("Electronic invoicing must be enabled for this POS Profile and company."))
+	if not _ecf_app_available():
+		frappe.throw(_("Install and migrate dgii_encf before creating an electronic debit note."))
+	if DEBIT_NOTE_ECF_TYPE not in _available_sequences(company, (DEBIT_NOTE_ECF_TYPE,)):
+		frappe.throw(_("No active DGII sequence is available for electronic debit notes (e-CF 33)."))
+
+	limit = max(1, min(cint(limit) or 20, 100))
+	start = max(0, cint(start))
+	params = {"company": company, "limit": limit, "start": start}
+	where = [
+		"ecf.company = %(company)s",
+		"ecf.ecf_type IN ('31', '32', '44', '45')",
+		"si.docstatus = 1",
+		"COALESCE(si.is_return, 0) = 0",
+		"COALESCE(si.is_debit_note, 0) = 0",
+	]
+	if search and cstr(search).strip():
+		where.append(
+			"(ecf.encf LIKE %(search)s OR si.name LIKE %(search)s "
+			"OR si.customer LIKE %(search)s OR si.customer_name LIKE %(search)s)"
+		)
+		params["search"] = f"%{cstr(search).strip()}%"
+	return frappe.db.sql(
+		f"""
+		SELECT DISTINCT
+			si.name,
+			si.customer,
+			si.customer_name,
+			si.posting_date,
+			si.posting_time,
+			si.grand_total,
+			ecf.ecf_type,
+			ecf.encf,
+			ecf.dgii_status AS status
+		FROM `tabECF Document` ecf
+		INNER JOIN `tabSales Invoice` si ON si.name = ecf.sales_invoice
+		WHERE {' AND '.join(where)}
+		ORDER BY si.posting_date DESC, si.posting_time DESC, si.name DESC
+		LIMIT %(limit)s OFFSET %(start)s
+		""",
+		params,
+		as_dict=True,
+	)
+
+
+@frappe.whitelist()
+def prepare_pos_debit_note(invoice_name, pos_profile):
+	"""Prepare positive, non-stock item lines for a native POS debit note."""
+	if not invoice_name or not pos_profile:
+		frappe.throw(_("An original invoice and POS Profile are required."))
+	_assert_pos_profile_access(pos_profile)
+	original = frappe.get_cached_doc("Sales Invoice", invoice_name)
+	context = frappe._dict(
+		{
+			"company": original.company,
+			"customer": original.customer,
+			"return_against": original.name,
+			"pos_profile": pos_profile,
+		}
+	)
+	original, original_ecf = _get_pos_debit_note_context(context, pos_profile)
+
+	copy_fields = (
+		"company",
+		"customer",
+		"customer_name",
+		"tax_id",
+		"currency",
+		"conversion_rate",
+		"selling_price_list",
+		"price_list_currency",
+		"plc_conversion_rate",
+		"cost_center",
+		"territory",
+		"project",
+		"branch",
+		"taxes_and_charges",
+		"additional_discount_percentage",
+		"discount_amount",
+		"apply_discount_on",
+		"discount_account",
+	)
+	debit_note = frappe._dict({"doctype": "Sales Invoice"})
+	for fieldname in copy_fields:
+		value = original.get(fieldname)
+		if value is not None:
+			debit_note[fieldname] = value
+	debit_note.items = _copy_child_rows(original.get("items"))
+	debit_note.taxes = _copy_child_rows(original.get("taxes"))
+	debit_note.sales_team = _copy_child_rows(original.get("sales_team"))
+	from dgii_encf.dgii_encf.doctype.ecf_document.debit_note_utils import (
+		prepare_debit_note_document,
+	)
+
+	prepare_debit_note_document(debit_note, original.name, original_ecf.name)
+	debit_note.pos_profile = pos_profile
+	debit_note.dgii_modification_reason = ""
+	debit_note.remarks = ""
+	debit_note._original_invoice = {
+		"name": original.name,
+		"customer": original.customer,
+		"customer_name": original.customer_name,
+		"posting_date": original.posting_date,
+		"grand_total": original.grand_total,
+		"ecf_type": original_ecf.ecf_type,
+		"encf": original_ecf.encf,
+		"dgii_status": original_ecf.dgii_status,
+	}
+	return debit_note
 
 
 @frappe.whitelist()

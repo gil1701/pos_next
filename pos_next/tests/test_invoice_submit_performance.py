@@ -247,7 +247,10 @@ class TestRetryKeyLookup(FrappeTestCase):
 	def _other_connection(self):
 		import pymysql
 
-		conn = pymysql.connect(**frappe.db.get_connection_settings())
+		connection_settings = frappe.db.get_connection_settings()
+		connection_settings.pop("multi_statements", None)
+		connection_settings.pop("conv", None)
+		conn = pymysql.connect(**connection_settings)
 		conn.autocommit(True)
 		return conn
 
@@ -701,7 +704,10 @@ class _RealLockBase(_SubmitPathBase):
 	def _hold(self, query, params):
 		import pymysql
 
-		self.blocker = pymysql.connect(**frappe.db.get_connection_settings())
+		connection_settings = frappe.db.get_connection_settings()
+		connection_settings.pop("multi_statements", None)
+		connection_settings.pop("conv", None)
+		self.blocker = pymysql.connect(**connection_settings)
 		self.blocker.autocommit(False)
 		with self.blocker.cursor() as cur:
 			cur.execute(query, params)  # a locking read: the lock lives until the connection rolls back
@@ -763,6 +769,7 @@ class TestRealLockWaitTimeoutOnSubmitInvoice(_RealLockBase):
 		data = build_invoice(self.profile, self.items, 3)
 		data["po_no"] = marker
 		draft = invoices.update_invoice(json.dumps(data))
+		frappe.db.set_single_value("Selling Settings", "sales_update_frequency", "Each Transaction")
 		self._hold("select name from `tabCompany` where name = %s for update", (self.profile.company,))
 
 		frappe.db.savepoint("request_start")

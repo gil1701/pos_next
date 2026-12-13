@@ -305,8 +305,10 @@ def _ensure_pos_profile(company, warehouse, price_list, mode_of_payment):
 	if frappe.db.exists("POS Profile", profile_name):
 		# Re-patch fields each run so prior mutations don't leak across tests.
 		profile = frappe.get_doc("POS Profile", profile_name)
+		profile.company = company
 		profile.warehouse = warehouse
 		profile.selling_price_list = price_list
+		profile.currency = frappe.get_cached_value("Company", company, "default_currency")
 		profile.ignore_pricing_rule = 0
 		profile.disable_rounded_total = 1
 		profile.payments = []
@@ -488,6 +490,7 @@ def _submit_invoice(ctx, payload, paid_amount):
 	"""Push the payload through update_invoice → submit_invoice and return the final doc."""
 	import json
 
+	payload.setdefault("posa_pos_opening_shift", ctx.pos_opening_shift)
 	payload["payments"] = [{"mode_of_payment": ctx.mode_of_payment, "amount": flt(paid_amount)}]
 
 	draft = update_invoice(json.dumps(payload))
@@ -510,6 +513,23 @@ class TestPromotions(FrappeTestCase):
 		# Resolve context once; per-test calls re-resolve so missing fixtures are
 		# surfaced where they're actually consumed.
 		cls.ctx = _ctx()
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		shift = frappe.get_doc(
+			{
+				"doctype": "POS Opening Shift",
+				"period_start_date": frappe.utils.now_datetime(),
+				"posting_date": nowdate(),
+				"company": self.ctx.company,
+				"pos_profile": self.ctx.pos_profile,
+				"user": frappe.session.user,
+				"balance_details": [{"mode_of_payment": self.ctx.mode_of_payment, "amount": 0}],
+			}
+		).insert(ignore_permissions=True)
+		shift.submit()
+		self.ctx.pos_opening_shift = shift.name
 
 	def tearDown(self):
 		"""Disable any test pricing rule created during this test method.

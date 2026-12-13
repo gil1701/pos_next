@@ -69,7 +69,7 @@ def get_initial_data():
 		"can_switch_to_desk": "Nexus POS Manager" in frappe.get_roles(),
 		"shift": None,
 		"pos_profile": None,
-		"pos_settings": None,
+		"pos_settings": DEFAULT_POS_SETTINGS.copy(),
 		"payment_methods": [],
 	}
 

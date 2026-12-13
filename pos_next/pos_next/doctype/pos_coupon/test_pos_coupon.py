@@ -10,9 +10,7 @@ from pos_next.pos_next.doctype.pos_coupon.pos_coupon import (
 
 
 class TestPOSCoupon(unittest.TestCase):
-	@patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.get_meta")
-	@patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db")
-	def test_one_use_coupon_counts_sales_invoice_and_pos_invoice(self, mock_db, mock_get_meta):
+	def test_one_use_coupon_counts_sales_invoice_and_pos_invoice(self):
 		def table_exists(doctype):
 			return doctype in {"Sales Invoice", "POS Invoice"}
 
@@ -20,36 +18,42 @@ class TestPOSCoupon(unittest.TestCase):
 			counts = {"Sales Invoice": 1, "POS Invoice": 2}
 			return counts[doctype]
 
-		mock_db.table_exists.side_effect = table_exists
-		mock_db.count.side_effect = count
-		mock_get_meta.return_value = Mock(has_field=Mock(return_value=True))
+		with (
+			patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db.table_exists") as table_exists_mock,
+			patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db.count") as count_mock,
+			patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.get_meta") as get_meta_mock,
+		):
+			table_exists_mock.side_effect = table_exists
+			count_mock.side_effect = count
+			get_meta_mock.return_value = Mock(has_field=Mock(return_value=True))
 
-		used_count = _get_customer_coupon_usage_count("Customer A", "SAVE10")
+			used_count = _get_customer_coupon_usage_count("Customer A", "SAVE10")
 
-		self.assertEqual(used_count, 3)
-		mock_db.count.assert_any_call(
-			"Sales Invoice",
-			filters={"customer": "Customer A", "coupon_code": "SAVE10", "docstatus": 1},
-		)
-		mock_db.count.assert_any_call(
-			"POS Invoice",
-			filters={"customer": "Customer A", "coupon_code": "SAVE10", "docstatus": 1},
-		)
+			self.assertEqual(used_count, 3)
+			count_mock.assert_any_call(
+				"Sales Invoice",
+				filters={"customer": "Customer A", "coupon_code": "SAVE10", "docstatus": 1},
+			)
+			count_mock.assert_any_call(
+				"POS Invoice",
+				filters={"customer": "Customer A", "coupon_code": "SAVE10", "docstatus": 1},
+			)
 
-	@patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.get_meta")
-	@patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db")
-	def test_one_use_coupon_skips_doctypes_without_coupon_field(self, mock_db, mock_get_meta):
-		mock_db.table_exists.return_value = True
-		mock_db.count.return_value = 4
-		mock_get_meta.side_effect = [
-			Mock(has_field=Mock(return_value=True)),
-			Mock(has_field=Mock(return_value=False)),
-		]
+	def test_one_use_coupon_skips_doctypes_without_coupon_field(self):
+		with (
+			patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db.table_exists", return_value=True),
+			patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.db.count", return_value=4) as count_mock,
+			patch("pos_next.pos_next.doctype.pos_coupon.pos_coupon.frappe.get_meta") as get_meta_mock,
+		):
+			get_meta_mock.side_effect = [
+				Mock(has_field=Mock(return_value=True)),
+				Mock(has_field=Mock(return_value=False)),
+			]
 
-		used_count = _get_customer_coupon_usage_count("Customer A", "SAVE10")
+			used_count = _get_customer_coupon_usage_count("Customer A", "SAVE10")
 
-		self.assertEqual(used_count, 4)
-		mock_db.count.assert_called_once_with(
-			"Sales Invoice",
-			filters={"customer": "Customer A", "coupon_code": "SAVE10", "docstatus": 1},
-		)
+			self.assertEqual(used_count, 4)
+			count_mock.assert_called_once_with(
+				"Sales Invoice",
+				filters={"customer": "Customer A", "coupon_code": "SAVE10", "docstatus": 1},
+			)

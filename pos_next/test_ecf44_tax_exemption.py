@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from pos_next.api.sales_invoice_hooks import validate as validate_sales_invoice
 from pos_next.ecf_tax import apply_ecf44_tax_exemption
@@ -45,7 +46,14 @@ class TestEcf44TaxExemption(unittest.TestCase):
 		invoice.taxes[0]["tax_amount"] = 18
 		invoice.total_taxes_and_charges = 18
 
-		validate_sales_invoice(invoice)
+		with (
+			patch("pos_next.api.sales_invoice_hooks.validate_pos_invoice_shift"),
+			patch("pos_next.api.sales_invoice_hooks.apply_tax_inclusive"),
+			patch("pos_next.api.sales_invoice_hooks.apply_late_return_itbis_exclusion"),
+			patch("pos_next.api.sales_invoice_hooks.auto_assign_loyalty_program_on_invoice"),
+			patch("pos_next.api.sales_invoice_hooks.sync_return_loyalty_program"),
+		):
+			validate_sales_invoice(invoice)
 
 		self.assertIsNone(invoice.taxes_and_charges)
 		self.assertEqual(invoice.taxes, [])

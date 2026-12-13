@@ -17,7 +17,6 @@ from pathlib import Path
 import frappe
 
 from pos_next.permission_sync import sync_permission_matrix
-from pos_next.api.dgii_payments import MODE_OF_PAYMENT_FIELD, PAYMENT_METHOD_OPTIONS
 from pos_next.install_guard import is_legacy_erpnext_pos_settings
 
 # Configure logger
@@ -31,7 +30,6 @@ def after_install():
 		log_message("POS Next: Running post-install setup", level="info")
 		ensure_ecf_dependency_setting()
 		ensure_customer_dgii_fields()
-		ensure_dgii_payment_classification_fields()
 		ensure_pos_supplier_payment_fields()
 		ensure_dgii_registry_sync_defaults()
 
@@ -67,7 +65,6 @@ def after_sync():
 	"""Apply POS permissions after Frappe has imported app fixtures."""
 	sync_permission_matrix()
 	ensure_ecf_dependency_setting()
-	ensure_dgii_payment_classification_fields()
 	ensure_pos_supplier_payment_fields()
 	frappe.clear_cache()
 
@@ -83,7 +80,6 @@ def after_migrate():
 		sync_permission_matrix()
 		ensure_ecf_dependency_setting()
 		ensure_customer_dgii_fields()
-		ensure_dgii_payment_classification_fields()
 		ensure_pos_supplier_payment_fields()
 		ensure_dgii_registry_sync_defaults()
 		sync_print_formats()
@@ -202,47 +198,6 @@ def ensure_customer_dgii_fields():
 					"read_only": 1,
 					"no_copy": 1,
 				},
-			],
-		},
-		update=True,
-	)
-
-
-def ensure_dgii_payment_classification_fields():
-	"""Install the configurable Mode of Payment mapping and POS payment-row field."""
-	if not frappe.db.exists("DocType", "Mode of Payment") or not frappe.db.exists(
-		"DocType", "Sales Invoice Payment"
-	):
-		return
-
-	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-	options = "\n".join(PAYMENT_METHOD_OPTIONS)
-	create_custom_fields(
-		{
-			"Mode of Payment": [
-				{
-					"fieldname": MODE_OF_PAYMENT_FIELD,
-					"fieldtype": "Select",
-					"label": "DGII Payment Method",
-					"options": options,
-					"insert_after": "type",
-					"description": "Explicit payment category used by DGII fiscal reports.",
-					"module": "POS Next",
-				}
-			],
-			"Sales Invoice Payment": [
-				{
-					"fieldname": "dgii_payment_method",
-					"fieldtype": "Select",
-					"label": "DGII Payment Method",
-					"options": options,
-					"insert_after": "mode_of_payment",
-					"read_only": 1,
-					"no_copy": 1,
-					"description": "Snapshot of the mapped DGII category for this POS payment row.",
-					"module": "POS Next",
-				}
 			],
 		},
 		update=True,
