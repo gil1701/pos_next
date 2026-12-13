@@ -636,6 +636,7 @@ import { getItemStock } from "@/utils/stockValidator";
 import {
 	formatCurrency as formatCurrencyUtil,
 	getCurrencySymbol,
+	formatNumber,
 	roundCurrency,
 } from "@/utils/currency";
 import { call } from "@/utils/apiWrapper";
@@ -1261,8 +1262,11 @@ function updateItem() {
 			if (roundedDiscount > maxDiscount) {
 				showError(
 					__("Rate reduction of {0}% exceeds maximum allowed discount of {1}%", [
-						roundedDiscount.toFixed(2),
-						maxDiscount,
+						formatNumber(roundedDiscount, {
+							minimumFractionDigits: 2,
+							maximumFractionDigits: 2,
+						}),
+						formatNumber(maxDiscount, { maximumFractionDigits: 2 }),
 					])
 				);
 				return;

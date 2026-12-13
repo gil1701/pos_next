@@ -611,6 +611,13 @@
 								{{ item.item_name }}
 							</h3>
 							<p
+								dir="ltr"
+								class="text-xs font-medium text-gray-500 truncate leading-tight mt-0.5"
+								:title="item.item_code"
+							>
+								{{ item.item_code }}
+							</p>
+							<p
 								v-if="item.attributes"
 								dir="auto"
 								class="text-xs text-gray-600 truncate leading-tight mt-0.5"

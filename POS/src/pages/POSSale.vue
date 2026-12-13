@@ -1171,6 +1171,7 @@ import { useSessionLock } from "@/composables/useSessionLock";
 import { useGlobalShortcuts } from "@/composables/useKeyboardShortcuts";
 import { getDistinctUoms } from "@/utils/itemUoms";
 import { formatCurrencyNumber } from "@/utils/currency";
+import { mapQuotationInvoiceItems } from "@/utils/quotationInvoice";
 import { usePOSEvents } from "@/composables/usePOSEvents";
 import { useLocale } from "@/composables/useLocale";
 import { session } from "@/data/session";
@@ -2908,18 +2909,10 @@ async function handleConvertQuotation(quotation) {
 
 		cartStore.clearCart();
 		cartStore.setQuotationPriceLocked(true);
-		cartStore.invoiceItems = invoice.items.map((item) => ({
-			...item,
-			quantity: Number(item.qty ?? item.quantity) || 0,
-			qty: Number(item.qty ?? item.quantity) || 0,
-			rate: Number(item.rate) || 0,
-			price_list_rate: Number(item.price_list_rate ?? item.rate) || 0,
-			amount: Number(item.amount) || 0,
-			uom: item.uom || item.stock_uom,
-			conversion_factor: Number(item.conversion_factor) || 1,
-			discount_percentage: Number(item.discount_percentage) || 0,
-			discount_amount: Number(item.discount_amount) || 0,
-		}));
+		cartStore.invoiceItems = mapQuotationInvoiceItems(
+			invoice.items,
+			cartStore.recalculateItem,
+		);
 		cartStore.customer = {
 			name: invoice.customer,
 			customer_name: invoice.customer_name || invoice.customer,

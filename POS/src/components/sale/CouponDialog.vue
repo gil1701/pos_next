@@ -256,7 +256,11 @@
 
 <script setup>
 import { isPromotionsAppInstalled, promoApi } from "@/utils/promoApi";
-import { DEFAULT_CURRENCY, formatCurrency as formatCurrencyUtil } from "@/utils/currency";
+import {
+	DEFAULT_CURRENCY,
+	formatCurrency as formatCurrencyUtil,
+	formatNumber,
+} from "@/utils/currency";
 import { Button, Dialog, Input, createResource } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useInvoice } from "@/composables/useInvoice";
@@ -325,7 +329,9 @@ const fnfEligible = computed(() =>
 	Boolean(cartStore.fnfEligibility?.eligible && promoApi.applyFriendsAndFamilyDiscount())
 );
 const fnfPercentText = computed(() =>
-	String(Number(Number(cartStore.fnfEligibility?.discountPercentage || 0).toFixed(2)))
+	formatNumber(cartStore.fnfEligibility?.discountPercentage || 0, {
+		maximumFractionDigits: 2,
+	})
 );
 const appliedComparisonMessage = computed(() =>
 	appliedDiscount.value?.fnf_message

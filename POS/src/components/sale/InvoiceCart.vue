@@ -1236,7 +1236,9 @@
 										}}</span>
 										{{
 											__("{0}%", [
-												Number(getItemDiscountPercent(item)).toFixed(0),
+													formatNumber(getItemDiscountPercent(item), {
+														maximumFractionDigits: 0,
+													}),
 											])
 										}}
 									</div>
@@ -1726,7 +1728,11 @@ import { usePOSCartStore } from "@/stores/posCart";
 import { usePOSSettingsStore } from "@/stores/posSettings";
 import { usePOSOffersStore } from "@/stores/posOffers";
 import { useCustomerSearchStore } from "@/stores/customerSearch";
-import { DEFAULT_CURRENCY, formatCurrency as formatCurrencyUtil } from "@/utils/currency";
+import {
+	DEFAULT_CURRENCY,
+	formatCurrency as formatCurrencyUtil,
+	formatNumber,
+} from "@/utils/currency";
 import { useFormatters } from "@/composables/useFormatters";
 import { useCartSort } from "@/composables/useCartSort";
 import { isOffline as isNetworkOffline } from "@/utils/offline";
@@ -2464,7 +2470,10 @@ function savingTitle(item) {
 		// A coupon stacked on a promotion names both
 		const pre = Number(item.pre_coupon_discount?.discount_percentage) || 0;
 		return pre > 0
-			? __("{0}% off + Coupon {1}", [pre.toFixed(0), item.coupon_code])
+			? __("{0}% off + Coupon {1}", [
+				formatNumber(pre, { maximumFractionDigits: 0 }),
+				item.coupon_code,
+			])
 			: __("Coupon {0}", [item.coupon_code]);
 	}
 	if (isGiftSaving(item)) {
@@ -2472,7 +2481,9 @@ function savingTitle(item) {
 		const units = unit ? Math.round(lineSaving(item) / unit) : 0;
 		if (units > 0) return __("{0} free", [units]);
 	}
-	return __("{0}% off", [Number(getItemDiscountPercent(item)).toFixed(0)]);
+	return __("{0}% off", [
+		formatNumber(getItemDiscountPercent(item), { maximumFractionDigits: 0 }),
+	]);
 }
 
 // The offer that gave it, shown quieter beside the title
@@ -2554,7 +2565,7 @@ const fnfCustomerBadge = computed(() => {
 	const pct = Number(eligibility.discountPercentage || 0);
 	const override = cartStore.fnfCouponOverride;
 	return {
-		text: __("F&F {0}%", [String(Number(pct.toFixed(2)))]),
+		text: __("F&F {0}%", [formatNumber(pct, { maximumFractionDigits: 2 })]),
 		muted: Boolean(override),
 		title: override
 			? __("Coupon {0} applied instead of Friends & Family", [override.code || ""])

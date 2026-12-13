@@ -154,7 +154,84 @@ def _ensure_base_outstanding_amount_for_dgii(invoice):
 	_set_value(invoice, "base_outstanding_amount", flt(outstanding_amount * conversion_rate))
 
 
+def _get_ecf_native_withholding_amount(invoice):
+	from dgii_encf.dgii_encf.doctype.ecf_sequence.tax_integration import (
+		native_withholding_deduction_totals,
+	)
+
+	totals = native_withholding_deduction_totals(
+		_get_value(invoice, "taxes") or [],
+		flt(_get_value(invoice, "conversion_rate") or 1),
+	)
+	return flt(totals.get("amount"))
+
+
+def _reconcile_pos_ecf_outstanding_amount(invoice):
+	"""Refresh a fiscal POS balance after final taxes and payments are recalculated."""
+	if (
+		not _requires_dgii_payment_method(invoice)
+		or flt(_get_value(invoice, "is_pos")) != 1
+		or flt(_get_value(invoice, "is_return"))
+	):
+		return
+
+	# Write-offs and advances are not represented as payment forms by the e-CF
+	# generator; leave those invoices to their existing accounting validation.
+	if (
+		flt(_get_value(invoice, "write_off_amount"))
+		or flt(_get_value(invoice, "advance_paid"))
+		or flt(_get_value(invoice, "total_advance"))
+	):
+		return
+
+	grand_total = flt(_get_value(invoice, "grand_total"))
+	paid_amount = sum(
+		max(flt(_get_value(payment, "amount")), 0)
+		for payment in (_get_value(invoice, "payments") or [])
+	)
+	withholding_amount = _get_ecf_native_withholding_amount(invoice)
+
+	try:
+		precision = invoice.precision("outstanding_amount")
+	except (AttributeError, TypeError):
+		precision = 2
+	precision = int(precision or 2)
+	expected_outstanding = flt(grand_total - paid_amount - withholding_amount, precision)
+	if expected_outstanding < 0:
+		return
+
+	current_outstanding = flt(_get_value(invoice, "outstanding_amount"))
+	if abs(current_outstanding - expected_outstanding) <= 0.02:
+		return
+
+	_set_value(invoice, "outstanding_amount", expected_outstanding)
+	conversion_rate = flt(_get_value(invoice, "conversion_rate") or 1)
+	_set_value(invoice, "base_outstanding_amount", flt(expected_outstanding * conversion_rate))
+
+
+def reconcile_pos_ecf_outstanding_after_submit(invoice):
+	"""Persist the final balance after ERPNext posts GL entries, before e-CF generation."""
+	_reconcile_pos_ecf_outstanding_amount(invoice)
+	current_outstanding = flt(_get_value(invoice, "outstanding_amount"))
+	if (
+		_requires_dgii_payment_method(invoice)
+		and flt(_get_value(invoice, "is_pos")) == 1
+		and not flt(_get_value(invoice, "is_return"))
+		and not flt(_get_value(invoice, "write_off_amount"))
+		and not flt(_get_value(invoice, "advance_paid"))
+		and not flt(_get_value(invoice, "total_advance"))
+	):
+		db_set = getattr(invoice, "db_set", None)
+		if callable(db_set):
+			db_set("outstanding_amount", current_outstanding, update_modified=False)
+		set_status = getattr(invoice, "set_status", None)
+		if callable(set_status):
+			set_status(update=True, update_modified=False)
+	_ensure_base_outstanding_amount_for_dgii(invoice)
+
+
 def before_submit_sales_invoice(doc, method=None):
 	"""Reapply mappings after ERPNext validation and immediately before posting."""
 	apply_sales_invoice_payment_classifications(doc)
+	_reconcile_pos_ecf_outstanding_amount(doc)
 	_ensure_base_outstanding_amount_for_dgii(doc)

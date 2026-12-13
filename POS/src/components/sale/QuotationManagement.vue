@@ -246,7 +246,7 @@ import { FeatherIcon } from "frappe-ui"
 import { onBeforeUnmount, ref, watch } from "vue"
 import { __ } from "@/utils/translation"
 import { getPrintLanguage } from "@/utils/printLanguage"
-import { getSystemLocale } from "@/utils/currency"
+import { formatNumber, getSystemLocale } from "@/utils/currency"
 
 const props = defineProps({
 	modelValue: { type: Boolean, default: false },
@@ -399,7 +399,7 @@ function formatCurrency(amount, currency = props.currency) {
 			currency: currency || "DOP",
 		}).format(Number(amount) || 0)
 	} catch {
-		return `${currency || "DOP"} ${Number(amount || 0).toFixed(2)}`
+		return `${currency || "DOP"} ${formatNumber(Number(amount) || 0, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 	}
 }
 

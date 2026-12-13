@@ -508,9 +508,9 @@
 										<span v-if="couponDetails.discount_type === 'Percentage'">
 											{{
 												__("{0}% off {1}", [
-													Number(
-														couponDetails.discount_percentage
-													).toFixed(2),
+													formatNumber(couponDetails.discount_percentage, {
+														maximumFractionDigits: 2,
+													}),
 													couponDetails.apply_on,
 												])
 											}}
@@ -834,7 +834,12 @@ import { useToast } from "@/composables/useToast";
 import { useCustomerSearchStore } from "@/stores/customerSearch";
 import { useItemSearchStore } from "@/stores/itemSearch";
 import { usePOSSettingsStore } from "@/stores/posSettings";
-import { DEFAULT_CURRENCY, DEFAULT_LOCALE, getSystemLocale } from "@/utils/currency";
+import {
+	DEFAULT_CURRENCY,
+	DEFAULT_LOCALE,
+	formatNumber,
+	getSystemLocale,
+} from "@/utils/currency";
 import { Badge, Button, Card, FormControl, LoadingIndicator, createResource } from "frappe-ui";
 import { FeatherIcon } from "frappe-ui";
 import { storeToRefs } from "pinia";

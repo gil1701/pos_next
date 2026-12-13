@@ -746,7 +746,7 @@
 import { Badge, Button, FormControl, LoadingIndicator, FeatherIcon } from "frappe-ui";
 import SelectInput from "@/components/common/SelectInput.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { formatCurrency as formatCurrencyUtil } from "@/utils/currency";
+import { formatCurrency as formatCurrencyUtil, formatNumber } from "@/utils/currency";
 import { useToast } from "@/composables/useToast";
 import { call } from "@/utils/apiWrapper";
 import { useItemSearchStore } from "@/stores/itemSearch";
@@ -1107,9 +1107,9 @@ function validateImageFile(file) {
 
 function formatFileSize(size) {
 	if (size >= 1024 * 1024) {
-		return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+		return `${formatNumber(size / (1024 * 1024), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
 	}
-	return `${Math.max(Math.round(size / 1024), 1)} KB`;
+	return `${formatNumber(Math.max(Math.round(size / 1024), 1))} KB`;
 }
 
 function validateProductForm() {

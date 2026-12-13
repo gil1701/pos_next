@@ -12,6 +12,7 @@ from frappe.query_builder import DocType
 from frappe.query_builder import functions as fn
 from frappe.query_builder.functions import IfNull
 from frappe.utils import flt, getdate, nowdate
+from pos_next.item_tax import enrich_pos_items_with_tax_details
 
 ITEM_RESULT_FIELDS = [
 	"name as item_code",
@@ -470,6 +471,7 @@ def search_by_barcode(barcode, pos_profile):
 			if resolved_item_data:
 				item_details.update(resolved_item_data)
 
+		enrich_pos_items_with_tax_details([item_details], pos_profile_doc)
 		return item_details
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), "Search by Barcode Error")
@@ -1546,6 +1548,7 @@ def get_items(
 		if hide_unavailable and bundle_availability_map:
 			items = [item for item in items if not item.get("is_bundle") or item.get("actual_qty", 0) > 0]
 
+		enrich_pos_items_with_tax_details(items, pos_profile_doc)
 		return items
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), "Get Items Error")
@@ -1726,6 +1729,7 @@ def get_items_bulk(
 		if hide_unavailable and bundle_availability_map:
 			items = [item for item in items if not item.get("is_bundle") or item.get("actual_qty", 0) > 0]
 
+		enrich_pos_items_with_tax_details(items, pos_profile_doc)
 		return items
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), "Get Items Bulk Error")
@@ -1822,12 +1826,14 @@ def get_item_details(item_code, pos_profile, customer=None, qty=1, uom=None):
 		if uom:
 			item["uom"] = uom
 
-		return get_item_detail(
+		item_details = get_item_detail(
 			item=json.dumps(item),
 			warehouse=pos_profile_doc.warehouse,
 			price_list=pos_profile_doc.selling_price_list,
 			company=pos_profile_doc.company,
 		)
+		enrich_pos_items_with_tax_details([item_details], pos_profile_doc)
+		return item_details
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), "Get Item Details Error")
 		frappe.throw(_("Error fetching item details: {0}").format(str(e)))

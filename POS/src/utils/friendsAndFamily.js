@@ -20,6 +20,7 @@
  */
 
 import { COUPON_DISCOUNT_SOURCE } from "./couponLines";
+import { formatNumber } from "./currency";
 
 export const FNF_DISCOUNT_SOURCE = "friends_and_family";
 
@@ -547,7 +548,8 @@ export function buildFnfCartMessages({
 	eligibility = null,
 	couponOverride = null,
 	locale = "en",
-	formatAmount = (v) => round2(v).toFixed(2),
+	formatAmount = (v) =>
+		formatNumber(round2(v), { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
 	hasItems = true,
 } = {}) {
 	const messages = [];
@@ -586,7 +588,7 @@ export function buildFnfCartMessages({
 			key: "applied",
 			tone: "success",
 			text: t("Friends & Family {0}% applied to {1} item(s) — saving {2}", [
-				String(Number(pct.toFixed(2))),
+				formatNumber(pct, { maximumFractionDigits: 2 }),
 				String(result.appliedCount),
 				formatAmount(fnfAppliedTotal(result)),
 			]),

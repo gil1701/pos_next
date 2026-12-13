@@ -315,6 +315,12 @@ export function useInvoice() {
 			} else {
 				existingItem.quantity += quantity;
 			}
+			if (item.item_tax_template !== undefined) {
+				existingItem.item_tax_template = item.item_tax_template;
+			}
+			if (item.item_tax_rate !== undefined) {
+				existingItem.item_tax_rate = item.item_tax_rate;
+			}
 			recalculateItem(existingItem);
 
 			// Update cache incrementally (new values - old values)
@@ -340,6 +346,8 @@ export function useInvoice() {
 				uom: item.uom || item.stock_uom,
 				stock_uom: item.stock_uom,
 				conversion_factor: item.conversion_factor || 1,
+				item_tax_template: item.item_tax_template || null,
+				item_tax_rate: item.item_tax_rate,
 				warehouse: item.warehouse,
 				actual_batch_qty: item.actual_batch_qty || 0,
 				has_batch_no: item.has_batch_no || 0,
@@ -640,20 +648,21 @@ export function useInvoice() {
 		rebuildIncrementalCache();
 	}
 
-	// Performance: Cache tax calculation to avoid repeated loops
-	let cachedTaxRate = 0;
-	let taxRulesCacheKey = "";
-
-	function calculateTotalTaxRate() {
-		// Create cache key from tax rules
-		const currentKey = JSON.stringify(taxRules.value);
-
-		// Return cached value if tax rules haven't changed
-		if (currentKey === taxRulesCacheKey && cachedTaxRate !== 0) {
-			return cachedTaxRate;
+	function getItemTaxRateMap(item) {
+		const value = item?.item_tax_rate;
+		if (!value) return null;
+		if (typeof value === "object" && !Array.isArray(value)) return value;
+		if (typeof value !== "string") return null;
+		try {
+			const parsed = JSON.parse(value);
+			return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+		} catch {
+			return null;
 		}
+	}
 
-		// Calculate total tax rate
+	function calculateTotalTaxRate(item) {
+		const itemTaxRates = getItemTaxRateMap(item);
 		let totalRate = 0;
 		if (taxRules.value && taxRules.value.length > 0) {
 			for (const taxRule of taxRules.value) {
@@ -661,15 +670,22 @@ export function useInvoice() {
 					taxRule.charge_type === "On Net Total" ||
 					taxRule.charge_type === "On Previous Row Total"
 				) {
-					totalRate += taxRule.rate || 0;
+					const hasItemRate =
+						itemTaxRates &&
+						Object.prototype.hasOwnProperty.call(itemTaxRates, taxRule.account_head);
+					const configuredRate = hasItemRate ? itemTaxRates[taxRule.account_head] : taxRule.rate;
+					const isNotApplicable =
+						typeof configuredRate === "string" &&
+						configuredRate.toLowerCase() === "not applicable";
+					const parsedRate = Number.parseFloat(configuredRate);
+					totalRate += isNotApplicable
+						? 0
+						: Number.isFinite(parsedRate)
+							? parsedRate
+							: Number.parseFloat(taxRule.rate) || 0;
 				}
 			}
 		}
-
-		// Cache the result
-		cachedTaxRate = totalRate;
-		taxRulesCacheKey = currentKey;
-
 		return totalRate;
 	}
 
@@ -763,7 +779,7 @@ export function useInvoice() {
 
 		// Calculate tax based on inclusive/exclusive mode
 		// Use currency precision for all monetary calculations to match ERPNext
-		const totalTaxRate = calculateTotalTaxRate();
+		const totalTaxRate = calculateTotalTaxRate(item);
 		let netAmount = 0;
 		let taxAmount = 0;
 
@@ -851,6 +867,8 @@ export function useInvoice() {
 			serial_no: item.serial_no,
 			use_serial_batch_fields: item.batch_no || item.serial_no ? 1 : 0,
 			conversion_factor: item.conversion_factor || 1,
+			item_tax_template: item.item_tax_template || null,
+			item_tax_rate: item.item_tax_rate,
 			discount_percentage: roundCurrency(item.discount_percentage || 0),
 			discount_amount: roundCurrency(item.discount_amount || 0),
 			pricing_rules: stringifyPricingRules(item.pricing_rules),
@@ -894,6 +912,8 @@ export function useInvoice() {
 						serial_no: item.serial_no,
 						use_serial_batch_fields: item.batch_no || item.serial_no ? 1 : 0,
 						conversion_factor: item.conversion_factor || 1,
+						item_tax_template: item.item_tax_template || null,
+						item_tax_rate: item.item_tax_rate,
 						discount_percentage: 0,
 						discount_amount: 0,
 						pricing_rules: stringifyPricingRules(item.pricing_rules),

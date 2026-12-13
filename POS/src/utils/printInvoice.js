@@ -1,5 +1,5 @@
 import { call } from "@/utils/apiWrapper";
-import { formatCurrencyNumber, formatDate, formatDateTime } from "@/utils/currency";
+import { formatCurrencyNumber, formatDate, formatDateTime, formatNumber } from "@/utils/currency";
 import { logger } from "@/utils/logger";
 import { getOfflineReceiptPayload } from "@/utils/offline/offlineReceiptCache";
 import { getOfflineInvoiceByOfflineId } from "@/utils/offline/sync";
@@ -25,6 +25,13 @@ const DEFAULT_PRINT_FORMAT = "POS Next Receipt";
 
 function formatCurrency(amount) {
 	return formatCurrencyNumber(Number.parseFloat(amount || 0));
+}
+
+function formatPrintPercentage(value, decimals) {
+	return formatNumber(Number(value), {
+		minimumFractionDigits: decimals,
+		maximumFractionDigits: decimals,
+	});
 }
 
 /** POS Settings flag (default OFF): print sales persons when an invoice has several. */
@@ -55,6 +62,18 @@ function derivePaidAmount(invoiceData) {
 	if (invoiceData.paid_amount != null) return invoiceData.paid_amount;
 	if (!Array.isArray(invoiceData.payments)) return 0;
 	return invoiceData.payments.reduce((sum, p) => sum + (Number.parseFloat(p.amount) || 0), 0);
+}
+
+function isPartiallyPaid(invoiceData, paidAmount) {
+	const grandTotal = Math.abs(Number.parseFloat(invoiceData.grand_total) || 0);
+	if (invoiceData.outstanding_amount != null) {
+		const outstandingAmount = Number.parseFloat(invoiceData.outstanding_amount) || 0;
+		return outstandingAmount > 0 && outstandingAmount < grandTotal;
+	}
+
+	const paid = Math.abs(Number.parseFloat(paidAmount) || 0);
+	if (paid > 0) return paid < grandTotal;
+	return invoiceData.status === "Partly Paid";
 }
 
 /** Sales Invoices not yet on the server (offline queue / local receipt id). */
@@ -234,9 +253,7 @@ export function buildReceiptHTML(invoiceData) {
 								hasDiscount
 									? `<div class="item-discount"><span>${discountLabel} ${
 											item.discount_percentage
-												? `(${Number(item.discount_percentage).toFixed(
-														2
-												  )}%)`
+												? `(${formatPrintPercentage(item.discount_percentage, 2)}%)`
 												: ""
 										}:</span><span>${positiveCreditNote ? "" : "-"}${displayDiscountTotal}</span></div>`
 									: ""
@@ -298,12 +315,9 @@ export function buildReceiptHTML(invoiceData) {
 							: ""
 					}
 					${
-						invoiceData.status === "Partly Paid" ||
-						(invoiceData.outstanding_amount &&
-							invoiceData.outstanding_amount > 0 &&
-							invoiceData.outstanding_amount < invoiceData.grand_total)
+						isPartiallyPaid(invoiceData, paidAmount)
 							? `<div class="partial-status"><span>${t("Status:")}</span><span>${t(
-									"PARTIAL PAYMENT"
+								"PARTIAL PAYMENT"
 							  )}</span></div>`
 							: ""
 					}
@@ -320,9 +334,7 @@ export function buildReceiptHTML(invoiceData) {
 							? `
 					<div class="total-row" style="color: #28a745;"><span>${t("Additional Discount")}${
 						invoiceData.additional_discount_percentage
-							? ` (${Number(invoiceData.additional_discount_percentage).toFixed(
-									1
-							  )}%)`
+							? ` (${formatPrintPercentage(invoiceData.additional_discount_percentage, 1)}%)`
 							: ""
 					}:</span><span>${positiveCreditNote ? "" : "-"}${formatCurrency(
 									Math.abs(invoiceData.discount_amount)

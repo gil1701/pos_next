@@ -140,6 +140,116 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 
 		self.assertEqual(invoice.base_outstanding_amount, 120)
 
+	def test_before_submit_reconciles_stale_partial_payment_balance(self):
+		invoice = SimpleNamespace(
+			is_pos=1,
+			dgii_ecf_type="32",
+			grand_total=3550.8,
+			paid_amount=3009.15,
+			outstanding_amount=541.85,
+			payments=[{"mode_of_payment": "Cash", "amount": 3009.15}],
+			taxes=[],
+			write_off_amount=0,
+			advance_paid=0,
+			conversion_rate=1,
+			precision=lambda _fieldname: 2,
+		)
+
+		dgii_payments.before_submit_sales_invoice(invoice)
+
+		self.assertEqual(invoice.outstanding_amount, 541.65)
+		self.assertEqual(invoice.base_outstanding_amount, 541.65)
+
+	def test_before_submit_clears_rounded_balance_when_exact_total_is_paid(self):
+		invoice = SimpleNamespace(
+			is_pos=1,
+			dgii_ecf_type="32",
+			grand_total=203.74,
+			rounded_total=204,
+			rounding_adjustment=0.26,
+			paid_amount=203.74,
+			outstanding_amount=0.26,
+			payments=[{"mode_of_payment": "Cash", "amount": 203.74}],
+			taxes=[],
+			write_off_amount=0,
+			advance_paid=0,
+			conversion_rate=1,
+			precision=lambda _fieldname: 2,
+		)
+
+		dgii_payments.before_submit_sales_invoice(invoice)
+
+		self.assertEqual(invoice.outstanding_amount, 0)
+
+	def test_after_submit_persists_balance_reconciled_after_erpnext_posting(self):
+		invoice = SimpleNamespace(
+			is_pos=1,
+			dgii_ecf_type="32",
+			status="Partly Paid",
+			grand_total=100,
+			paid_amount=100,
+			outstanding_amount=0.05,
+			payments=[{"mode_of_payment": "Cash", "amount": 100}],
+			taxes=[],
+			write_off_amount=0,
+			advance_paid=0,
+			conversion_rate=1,
+			precision=lambda _fieldname: 2,
+			db_set=Mock(),
+			set_status=Mock(),
+		)
+
+		dgii_payments.reconcile_pos_ecf_outstanding_after_submit(invoice)
+
+		self.assertEqual(invoice.outstanding_amount, 0)
+		self.assertEqual(invoice.base_outstanding_amount, 0)
+		invoice.db_set.assert_called_once_with("outstanding_amount", 0, update_modified=False)
+		invoice.set_status.assert_called_once_with(update=True, update_modified=False)
+
+	def test_after_submit_persists_balance_already_reconciled_in_memory(self):
+		invoice = SimpleNamespace(
+			is_pos=1,
+			dgii_ecf_type="32",
+			status="Partly Paid",
+			grand_total=3247.95,
+			rounded_total=3248,
+			rounding_adjustment=0.05,
+			paid_amount=3247.95,
+			outstanding_amount=0,
+			payments=[{"mode_of_payment": "Cash", "amount": 3247.95}],
+			taxes=[],
+			write_off_amount=0,
+			advance_paid=0,
+			conversion_rate=1,
+			precision=lambda _fieldname: 2,
+			db_set=Mock(),
+			set_status=Mock(),
+		)
+
+		dgii_payments.reconcile_pos_ecf_outstanding_after_submit(invoice)
+
+		invoice.db_set.assert_called_once_with("outstanding_amount", 0, update_modified=False)
+		invoice.set_status.assert_called_once_with(update=True, update_modified=False)
+
+	def test_before_submit_does_not_reconcile_when_write_off_is_used(self):
+		invoice = SimpleNamespace(
+			is_pos=1,
+			dgii_ecf_type="32",
+			grand_total=100,
+			paid_amount=40,
+			outstanding_amount=59,
+			payments=[{"mode_of_payment": "Cash", "amount": 40}],
+			taxes=[],
+			write_off_amount=1,
+			advance_paid=0,
+			conversion_rate=1,
+			precision=lambda _fieldname: 2,
+		)
+
+		dgii_payments.before_submit_sales_invoice(invoice)
+
+		self.assertEqual(invoice.outstanding_amount, 59)
+
 	def test_before_submit_does_not_replace_native_base_outstanding_amount(self):
 		invoice = SimpleNamespace(
 			dgii_ecf_type="32",

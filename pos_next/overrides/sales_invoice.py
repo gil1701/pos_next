@@ -80,6 +80,16 @@ class CustomSalesInvoice(SalesInvoice):
 	party information in the GL entry. This override adds party_type and party
 	for wallet payment methods marked with is_wallet_payment.
 	"""
+	@property
+	def base_outstanding_amount(self):
+		value = self.get("base_outstanding_amount")
+		if value is not None:
+			return value
+		return flt(self.get("outstanding_amount") or 0) * flt(self.get("conversion_rate") or 1)
+
+	@base_outstanding_amount.setter
+	def base_outstanding_amount(self, value):
+		self.__dict__["base_outstanding_amount"] = value
 
 	@frappe.whitelist()
 	def set_missing_values(self, for_validate=False):
@@ -146,7 +156,11 @@ class CustomSalesInvoice(SalesInvoice):
 		from pos_next.api.sales_invoice_hooks import sync_return_loyalty_program
 
 		sync_return_loyalty_program(self)
-		super().on_submit()
+		result = super().on_submit()
+		from pos_next.api.dgii_payments import reconcile_pos_ecf_outstanding_after_submit
+
+		reconcile_pos_ecf_outstanding_after_submit(self)
+		return result
 
 	def _ensure_pos_customer(self):
 		"""POS invoices always need a customer for Receivable GL entries (debit_to)."""

@@ -586,7 +586,10 @@ function formatNumber(num) {
 function formatCompactNumber(num) {
 	if (!num) return "0";
 	if (num >= 1000) {
-		return `${formatSystemNumber(num / 1000, { maximumFractionDigits: num >= 10000 ? 0 : 1 })}K`;
+		const formatted = formatSystemNumber(num / 1000, {
+			maximumFractionDigits: num >= 10000 ? 0 : 1,
+		});
+		return `${formatted}K`;
 	}
 	return formatSystemNumber(num);
 }

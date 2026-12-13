@@ -43,6 +43,34 @@ describe("local receipt footer", () => {
 		expect(html).not.toContain("BrainWise")
 	})
 
+	it("does not print partial status when the full payment only differs from rounded total", () => {
+		const html = buildReceiptHTML({
+			...invoice,
+			status: "Partly Paid",
+			grand_total: 3247.95,
+			rounded_total: 3248,
+			rounding_adjustment: 0.05,
+			paid_amount: 3247.95,
+			outstanding_amount: 0,
+			payments: [{ mode_of_payment: "Cash", amount: 3247.95 }],
+		})
+
+		expect(html).not.toContain(translatePrintLabel("PARTIAL PAYMENT"))
+	})
+
+	it("prints partial status when a positive balance remains", () => {
+		const html = buildReceiptHTML({
+			...invoice,
+			status: "Partly Paid",
+			grand_total: 100,
+			paid_amount: 60,
+			outstanding_amount: 40,
+			payments: [{ mode_of_payment: "Cash", amount: 60 }],
+		})
+
+		expect(html).toContain(translatePrintLabel("PARTIAL PAYMENT"))
+	})
+
 	it("prints the buyer tax details for a type 32 receipt at the RFCE threshold", () => {
 		const html = buildReceiptHTML({
 			...invoice,

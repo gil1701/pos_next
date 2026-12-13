@@ -13,6 +13,7 @@ from frappe.utils import cint, cstr, flt, get_datetime, nowdate, nowtime
 
 from pos_next.db_errors import is_lock_error, reraise_if_lock_error
 from pos_next.diagnostics import log_lock_failure
+from pos_next.item_tax import apply_invoice_item_tax_details
 from pos_next.perf import StepTimer
 from pos_next.return_tax import build_item_tax_map as _build_item_tax_map
 from pos_next.return_tax import can_refund_itbis, is_itbis_tax_row
@@ -1290,6 +1291,8 @@ def update_invoice(data):
 		#   - tax_category         → sent from frontend or not needed
 		# ========================================================================
 		invoice_doc.set_missing_values(for_validate=True)
+		if doctype == "Sales Invoice":
+			apply_invoice_item_tax_details(invoice_doc, pos_profile_doc)
 		# The save() below validates the same, unchanged items: let that validate skip
 		# its repeat of this pass (see CustomSalesInvoice.set_missing_values).
 		invoice_doc.flags.pos_missing_values_done = True
