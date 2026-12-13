@@ -1102,7 +1102,8 @@ export function useInvoice() {
 		receivableAccount = null,
 		dgiiEcfType = null,
 		dgiiCustomerTaxId = null,
-		dgiiEcf44TaxAdjustment = null
+		dgiiEcf44TaxAdjustment = null,
+		paymentGatewayAccount = null
 	) {
 		/**
 		 * Two-step submission process with mutex protection:
@@ -1213,6 +1214,9 @@ export function useInvoice() {
 					}
 					if (targetDoctype === "Sales Invoice" && dgiiCustomerTaxId) {
 						submitData.dgii_customer_tax_id = dgiiCustomerTaxId;
+					}
+					if (targetDoctype === "Sales Invoice" && paymentGatewayAccount) {
+						submitData.payment_gateway_account = paymentGatewayAccount;
 					}
 
 					// Same payload => same key, so a retry after a client timeout is

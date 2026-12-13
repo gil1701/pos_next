@@ -272,6 +272,12 @@ Visit: `https://your-site.com/pos` or `http://localhost:8000/pos`
 5. **Checkout** - Press `F9`, select payment method
 6. **Print** - Receipt prints automatically
 
+### Optional: Online Payment Gateways
+
+POS Next can use the standard ERPNext `Payment Request` flow when the optional `payments` app is installed. Configure the provider credentials and an active `Payment Gateway Account` for the POS company, with a Bank/Cash account and the same currency as the POS Profile. Map that account to exactly one enabled `Mode of Payment`; when `dgii_encf` is installed, configure its canonical DGII classification there as well. Accounts that can provide a checkout link appear automatically in the payment dialog. Installing `payments` alone does not configure a provider or its credentials.
+
+When a cashier selects a gateway, POS Next submits the Sales Invoice as an outstanding receivable, creates a native Payment Request, and opens its checkout link. The invoice remains unpaid until the provider confirms the payment through its normal callback; ERPNext then records the resulting payment. Gateway checkout is online-only and is not offered for returns, debit notes, mixed tenders, or write-offs.
+
 ### Optional: Create Promotional Offers
 
 **POS Offer**: `POS Next > POS Offer > New`

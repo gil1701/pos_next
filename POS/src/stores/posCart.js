@@ -433,7 +433,8 @@ export const usePOSCartStore = defineStore("posCart", () => {
 			options.receivableAccount || null,
 			options.dgiiEcfType || null,
 			options.dgiiCustomerTaxId || null,
-			options.dgiiEcf44TaxAdjustment || null
+			options.dgiiEcf44TaxAdjustment || null,
+			options.paymentGatewayAccount || null
 		);
 		// Reset write-off amount after successful submission
 		if (result) {

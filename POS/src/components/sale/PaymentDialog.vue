@@ -1255,9 +1255,10 @@
 								@pointerleave="onPaymentMethodCancel"
 								@pointercancel="onPaymentMethodCancel"
 								:disabled="
-									isWalletPaymentMethod(method.mode_of_payment) &&
-									availableWalletBalance <= 0 &&
-									getMethodTotal(method.mode_of_payment) === 0
+									Boolean(selectedPaymentGatewayAccount) ||
+									(isWalletPaymentMethod(method.mode_of_payment) &&
+										availableWalletBalance <= 0 &&
+										getMethodTotal(method.mode_of_payment) === 0)
 								"
 								:class="[
 									'inline-flex items-center rounded-lg border-2 transition-all font-medium select-none touch-none',
@@ -1273,6 +1274,7 @@
 											? 'border-amber-300 bg-amber-50 hover:border-amber-500 hover:bg-amber-100 text-amber-700'
 											: 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
 										: 'border-gray-200 bg-white hover:border-blue-400 hover:bg-blue-50 text-gray-700',
+									selectedPaymentGatewayAccount ? 'cursor-not-allowed opacity-50' : '',
 								]"
 							>
 								<FeatherIcon
@@ -1331,7 +1333,11 @@
 										getMethodTotal('Customer Credit') > 0)
 								"
 								@click="applyCustomerCredit"
-								:disabled="remainingAmount === 0 || remainingAvailableCredit === 0"
+								:disabled="
+									remainingAmount === 0 ||
+									remainingAvailableCredit === 0 ||
+									Boolean(selectedPaymentGatewayAccount)
+								"
 								:class="[
 									'inline-flex items-center rounded-lg border-2 transition-all font-medium',
 									isSmallMobile
@@ -1343,6 +1349,7 @@
 									getMethodTotal('Customer Credit') > 0
 										? 'border-emerald-500 bg-emerald-50 text-emerald-700'
 										: 'border-emerald-300 bg-emerald-50 hover:border-emerald-500 hover:bg-emerald-100 text-emerald-700',
+									selectedPaymentGatewayAccount ? 'cursor-not-allowed opacity-50' : '',
 								]"
 							>
 								<FeatherIcon
@@ -1373,6 +1380,7 @@
 									v-for="acc in receivableAccounts"
 									:key="acc.name"
 									@click="toggleReceivableAccount(acc)"
+									:disabled="Boolean(selectedPaymentGatewayAccount)"
 									:class="[
 										'inline-flex items-center rounded-lg border-2 transition-all font-medium select-none',
 										isSmallMobile
@@ -1380,7 +1388,8 @@
 											: 'gap-1 lg:gap-2 px-2.5 lg:px-4 h-8 text-xs lg:h-11 lg:text-sm',
 										selectedReceivableAccount === acc.name
 											? 'border-blue-500 bg-blue-50 text-blue-700'
-											: 'border-gray-200 bg-white hover:border-blue-400 hover:bg-blue-50 text-gray-700',
+										: 'border-gray-200 bg-white hover:border-blue-400 hover:bg-blue-50 text-gray-700',
+										selectedPaymentGatewayAccount ? 'cursor-not-allowed opacity-50' : '',
 									]"
 								>
 									<FeatherIcon
@@ -1412,6 +1421,41 @@
 							:class="['text-gray-500', isSmallMobile ? 'text-xs' : 'text-sm']"
 						>
 							{{ __("No payment methods available") }}
+						</div>
+						<div
+							v-if="!isSalesOrder && !isOffline && paymentGatewayAccounts.length > 0"
+							class="mt-2 border-t border-gray-200 pt-2"
+						>
+							<div class="mb-1 text-xs font-semibold text-gray-500 uppercase tracking-wide">
+								{{ __("Online payment gateways") }}
+							</div>
+							<div class="flex flex-wrap gap-1.5">
+								<button
+									v-for="gateway in paymentGatewayAccounts"
+									:key="gateway.name"
+									@click="selectPaymentGateway(gateway)"
+									:disabled="
+										isSubmitting ||
+										(paymentEntries.length > 0 && selectedPaymentGatewayAccount?.name !== gateway.name) ||
+										(selectedReceivableAccount && selectedPaymentGatewayAccount?.name !== gateway.name)
+									"
+									:class="[
+										'inline-flex items-center gap-1.5 rounded-lg border-2 px-2.5 py-2 text-xs font-medium transition-colors',
+										selectedPaymentGatewayAccount?.name === gateway.name
+											? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+											: 'border-gray-200 bg-white text-gray-700 hover:border-indigo-400 hover:bg-indigo-50',
+										isSubmitting ? 'cursor-not-allowed opacity-50' : '',
+									]"
+								>
+									<FeatherIcon name="globe" class="h-4 w-4" />
+									<span>{{ __(gateway.gateway_name) }}</span>
+									<span class="text-[10px] opacity-70">{{ gateway.payment_account }}</span>
+									<span class="text-[10px] opacity-70">{{ gateway.mode_of_payment }}</span>
+								</button>
+							</div>
+							<p v-if="selectedPaymentGatewayAccount" class="mt-1 text-xs text-indigo-700">
+								{{ __("The invoice will remain outstanding until the gateway confirms payment.") }}
+							</p>
 						</div>
 
 						<!-- Exact Amount Mode Info Banner -->
@@ -2009,13 +2053,19 @@
 							v-if="allowCreditSale"
 							@click="confirmCreditSale"
 							:disabled="
-								paymentEntries.length > 0 || isSubmitting || !isSalesPersonValid
+								paymentEntries.length > 0 ||
+								Boolean(selectedPaymentGatewayAccount) ||
+								isSubmitting ||
+								!isSalesPersonValid
 							"
 							:class="[
 								'flex-1 inline-flex items-center justify-center gap-2 transition-colors focus:outline-none border-2',
 								dynamicButtonHeight,
 								'text-sm font-semibold px-4 rounded-lg',
-								paymentEntries.length > 0 || isSubmitting || !isSalesPersonValid
+								paymentEntries.length > 0 ||
+								Boolean(selectedPaymentGatewayAccount) ||
+								isSubmitting ||
+								!isSalesPersonValid
 									? 'border-gray-200 text-gray-400 cursor-not-allowed'
 									: creditConfirming
 									? 'border-amber-700 bg-amber-700 text-white'
@@ -2347,6 +2397,8 @@ const show = computed({
 const paymentMethods = ref([])
 const loadingPaymentMethods = ref(false)
 const lastSelectedMethod = ref(null)
+const paymentGatewayAccounts = ref([])
+const selectedPaymentGatewayAccount = ref(null)
 // "Pay on Receivable Account": AR accounts offered as payment options. Selecting one makes
 // it the single active payment way (like Cash); the amount allocated to it becomes the
 // invoice outstanding on that account (its debit_to).
@@ -3120,11 +3172,29 @@ async function loadPaymentMethods() {
 			await paymentMethodsResource.fetch().catch(loadCachedPaymentMethods)
 			// Receivable accounts for "Pay on Receivable Account" (online only)
 			receivableAccountsResource.fetch()
+			await loadPaymentGatewayAccounts()
 		}
 	} catch (error) {
 		log.error("Error loading payment methods:", error)
 	} finally {
 		loadingPaymentMethods.value = false
+	}
+}
+
+async function loadPaymentGatewayAccounts() {
+	if (props.isOffline || isSalesOrder.value || !props.posProfile) {
+		paymentGatewayAccounts.value = []
+		return
+	}
+
+	try {
+		const response = await call("pos_next.api.payment_gateways.get_pos_payment_gateway_accounts", {
+			pos_profile: props.posProfile,
+		})
+		paymentGatewayAccounts.value = response?.message || response || []
+	} catch (error) {
+		paymentGatewayAccounts.value = []
+		log.debug("Online payment gateways are unavailable", error)
 	}
 }
 
@@ -3368,6 +3438,17 @@ const canComplete = computed(() => {
 		return false
 	}
 
+	if (selectedPaymentGatewayAccount.value) {
+		return (
+			!props.isOffline &&
+			!isSalesOrder.value &&
+			paymentEntries.value.length === 0 &&
+			!selectedReceivableAccount.value &&
+			!applyWriteOff.value &&
+			props.grandTotal > 0
+		)
+	}
+
 	// Receivable payment modes require a customer on the invoice
 	if (requiresCustomerForPayment.value && !hasCustomerForPayment.value) {
 		return false
@@ -3398,6 +3479,7 @@ const canComplete = computed(() => {
 })
 
 const paymentButtonText = computed(() => {
+	if (selectedPaymentGatewayAccount.value) return __("Create payment link")
 	// Show "Complete Payment" if fully paid or write-off covers remaining
 	if (
 		remainingAmount.value === 0 ||
@@ -3498,6 +3580,7 @@ watch(show, (newVal) => {
 		mobileCustomAmount.value = ""
 		lastSelectedMethod.value = null
 		selectedReceivableAccount.value = ""
+		selectedPaymentGatewayAccount.value = null
 		customerCredit.value = []
 		// Refetch credit sources every time the dialog opens. The pre-fetch
 		// watcher only fires when customer/company changes, so reopening the
@@ -3513,6 +3596,8 @@ watch(show, (newVal) => {
 		}
 		selectedSalesPersons.value = []
 		salesPersonSearch.value = ""
+		selectedPaymentGatewayAccount.value = null
+		loadPaymentGatewayAccounts()
 		applyWriteOff.value = false // Reset write-off state
 		// Set default delivery date to today for Sales Orders
 		deliveryDate.value = isSalesOrder.value ? today : ""
@@ -3566,6 +3651,7 @@ watch(show, (newVal) => {
 
 // Select payment method (tap action)
 function selectPaymentMethod(method) {
+	selectedPaymentGatewayAccount.value = null
 	lastSelectedMethod.value = method
 	log.debug("[PaymentDialog] Selected payment method:", method.mode_of_payment)
 }
@@ -3580,10 +3666,27 @@ function toggleReceivableAccount(acc) {
 	}
 	selectedReceivableAccount.value =
 		selectedReceivableAccount.value === acc.name ? "" : acc.name
+	selectedPaymentGatewayAccount.value = null
 	// Drop the active payment-method highlight so only one option looks active at a time.
 	if (selectedReceivableAccount.value) {
 		lastSelectedMethod.value = null
 	}
+}
+
+function selectPaymentGateway(gateway) {
+	if (selectedPaymentGatewayAccount.value?.name === gateway.name) {
+		selectedPaymentGatewayAccount.value = null
+		return
+	}
+	if (paymentEntries.value.length > 0 || selectedReceivableAccount.value) {
+		showWarning(__("An online gateway must be the only payment method for this sale."))
+		return
+	}
+	selectedPaymentGatewayAccount.value = gateway
+	lastSelectedMethod.value = null
+	customAmount.value = ""
+	applyWriteOff.value = false
+	writeOffAmount.value = 0
 }
 
 // Helper to get default non-wallet payment method
@@ -3634,6 +3737,10 @@ function switchToNextPaymentMethod(partialAmount) {
 // Consolidate payment entries: if a row with the same mode already exists,
 // add to it instead of creating a duplicate row.
 function _upsertPaymentEntry(method, amt) {
+	if (selectedPaymentGatewayAccount.value) {
+		showWarning(__("Remove the online gateway before adding another payment method."))
+		return
+	}
 	if (isReceivablePaymentMethod(method) && !hasCustomerForPayment.value) {
 		showWarning(
 			__("Please select a customer before paying with {0}", [
@@ -3891,6 +3998,10 @@ async function addCustomPayment(method, amount) {
 
 // Apply existing customer credit to payment
 function applyCustomerCredit() {
+	if (selectedPaymentGatewayAccount.value) {
+		showWarning(__("Remove the online gateway before adding customer credit."))
+		return
+	}
 	log.debug("[PaymentDialog] Apply customer credit:", {
 		totalCredit: totalAvailableCredit.value,
 		remainingAmount: remainingAmount.value,
@@ -3926,6 +4037,7 @@ function applyCustomerCredit() {
 // Add "Pay on Account" - Credit Sale (invoice with outstanding amount)
 // Cash method for "Exact cash", offered while nothing has been entered yet
 const exactCashMethod = computed(() =>
+	!selectedPaymentGatewayAccount.value &&
 	paymentEntries.value.length === 0 &&
 	remainingAmount.value > 0 &&
 	!(applyWriteOff.value && canWriteOff.value)
@@ -4011,6 +4123,7 @@ async function addCreditAccountPayment() {
 function clearAll() {
 	paymentEntries.value = []
 	customAmount.value = ""
+	selectedPaymentGatewayAccount.value = null
 }
 
 async function completePayment() {
@@ -4048,11 +4161,12 @@ async function completePayment() {
 
 	const paymentData = {
 		...getDgiiPaymentData(),
-		payments: paymentEntries.value,
+		payments: selectedPaymentGatewayAccount.value ? [] : paymentEntries.value,
 		change_amount: changeAmount.value,
-		is_partial_payment: isPartial,
-		paid_amount: totalPaid.value,
-		outstanding_amount: outstanding,
+		is_partial_payment: selectedPaymentGatewayAccount.value ? false : isPartial,
+		paid_amount: selectedPaymentGatewayAccount.value ? 0 : totalPaid.value,
+		outstanding_amount: selectedPaymentGatewayAccount.value ? props.grandTotal : outstanding,
+		payment_gateway_account: selectedPaymentGatewayAccount.value?.name || null,
 		sales_team:
 			selectedSalesPersons.value.length > 0 ? selectedSalesPersons.value : null,
 		delivery_date: isSalesOrder.value ? deliveryDate.value : null,

@@ -2002,6 +2002,39 @@ def submit_invoice(invoice=None, data=None):
 		# the full amount on the customer's account. Only honour it when the POS
 		# Settings for this profile actually permit credit sales, so a tampered
 		# client can't bypass the core payment-row requirement.
+		payment_gateway_account = data.get("payment_gateway_account") or invoice.get(
+			"payment_gateway_account"
+		)
+		if payment_gateway_account:
+			if doctype != "Sales Invoice" or offline_id:
+				frappe.throw(_("Online gateway payments require an online POS Sales Invoice."))
+			if not cint(invoice_doc.is_pos) or not pos_profile:
+				frappe.throw(_("Online gateway payments require a POS Profile."))
+			if invoice_doc.get("is_return") or invoice_doc.get("is_debit_note"):
+				frappe.throw(_("Online gateway payments are not available for credit or debit notes."))
+			if invoice_doc.payments:
+				frappe.throw(_("Select either an online gateway or in-person payment methods, not both."))
+			if write_off_amount:
+				frappe.throw(_("Write-offs cannot be combined with online gateway payments."))
+			if data.get("redeemed_customer_credit") or invoice.get("redeemed_customer_credit"):
+				frappe.throw(_("Customer credit cannot be combined with an online gateway payment."))
+
+			from pos_next.api.payment_gateways import (
+				get_pos_payment_request_recipient,
+				validate_pos_payment_gateway_account,
+			)
+
+			validate_pos_payment_gateway_account(
+				pos_profile,
+				payment_gateway_account,
+				company=invoice_doc.company,
+				currency=invoice_doc.currency,
+			)
+			if not invoice_doc.customer:
+				frappe.throw(_("Customer is required for online gateway payments."))
+			get_pos_payment_request_recipient(invoice_doc)
+			invoice_doc.flags.pos_next_credit_sale = 1
+
 		is_credit_sale = cint(data.get("is_credit_sale") or invoice.get("is_credit_sale"))
 		if is_credit_sale and not invoice_doc.payments and flt(invoice_doc.grand_total) > 0:
 			allow_credit_sale = cint(

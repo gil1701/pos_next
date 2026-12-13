@@ -65,6 +65,10 @@ class _SubmitPathBase(FrappeTestCase):
 	def _draft(self, lines, request_id=None):
 		data = build_invoice(self.profile, self.items, lines)
 		draft = invoices.update_invoice(json.dumps(data))
+		payments = draft.get("payments") or []
+		if payments:
+			payment_total = flt(draft.get("rounded_total")) or flt(draft.get("grand_total"))
+			payments[0]["amount"] = flt(payment_total)
 		submit_data = {"client_request_id": request_id} if request_id else {}
 		return draft, submit_data
 
@@ -80,13 +84,13 @@ class TestInvoiceSubmitPath(_SubmitPathBase):
 		result = self._submit(draft, data)
 
 		fp = fingerprint(result["name"])
-		expected_total = sum(
-			flt(r["rate"]) for r in build_invoice(self.profile, self.items, LARGE_INVOICE_LINES)["items"]
-		)
+		expected_subtotal = sum(flt(row["rate"]) for row in draft["items"])
+		expected_grand_total = flt(draft.get("rounded_total") or draft.get("grand_total"))
 
 		self.assertEqual(fp["docstatus"], 1)
 		self.assertEqual(fp["status"], "Paid")
-		self.assertAlmostEqual(fp["totals"][2], expected_total, places=2)  # grand_total
+		self.assertAlmostEqual(fp["totals"][0], expected_subtotal, places=2)  # total
+		self.assertAlmostEqual(fp["totals"][2], expected_grand_total, places=2)  # grand_total
 		self.assertAlmostEqual(fp["totals"][6], 0, places=2)  # outstanding
 		self.assertEqual(len(fp["sle"]), LARGE_INVOICE_LINES)
 		self.assertTrue(all(row[2] == -1 for row in fp["sle"]))

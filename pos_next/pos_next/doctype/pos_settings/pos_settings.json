@@ -79,7 +79,10 @@
   "enable_session_lock",
   "session_lock_timeout",
   "barcode_tab",
-  "barcode_rules"
+  "barcode_rules",
+  "section_break_erpnext_native",
+  "invoice_fields",
+  "pos_search_fields"
  ],
  "fields": [
   {
@@ -592,6 +595,23 @@
    "fieldname": "enable_customer_email_verification",
    "fieldtype": "Check",
    "label": "Enable Customer Email Verification"
+  },
+  {
+   "fieldname": "section_break_erpnext_native",
+   "fieldtype": "Section Break",
+   "label": "ERPNext POS Settings"
+  },
+  {
+   "fieldname": "invoice_fields",
+   "fieldtype": "Table",
+   "label": "POS Additional Fields",
+   "options": "POS Field"
+  },
+  {
+   "fieldname": "pos_search_fields",
+   "fieldtype": "Table",
+   "label": "POS Search Fields",
+   "options": "POS Search Fields"
   }
  ],
  "index_web_pages_for_search": 1,

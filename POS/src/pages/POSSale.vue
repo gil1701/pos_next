@@ -584,6 +584,12 @@
 				@show-offers="uiStore.showOffersDialog = true"
 				@show-coupon="uiStore.showCouponDialog = true"
 			/>
+			<PaymentRequestDialog
+				v-model="showPaymentRequestDialog"
+				:invoice-name="pendingGatewayPayment?.invoiceName"
+				:payment-gateway-account="pendingGatewayPayment?.paymentGatewayAccount"
+				@payment-confirmed="handleGatewayPaymentConfirmed"
+			/>
 
 			<!-- Customer Selection Dialog -->
 			<CustomerDialog
@@ -1157,6 +1163,7 @@ import OffersDialog from "@/components/sale/OffersDialog.vue";
 import OfflineInvoicesDialog from "@/components/sale/OfflineInvoicesDialog.vue";
 import OfflineShiftWarning from "@/components/sale/OfflineShiftWarning.vue";
 import PaymentDialog from "@/components/sale/PaymentDialog.vue";
+import PaymentRequestDialog from "@/components/sale/PaymentRequestDialog.vue";
 import ProductManagement from "@/components/sale/ProductManagement.vue";
 import PromotionManagement from "@/components/sale/PromotionManagement.vue";
 import ReturnInvoiceDialog from "@/components/sale/ReturnInvoiceDialog.vue";
@@ -1298,6 +1305,8 @@ watch(containerRef, (el, oldEl) => {
 const dividerRef = ref(null);
 const pendingPaymentAfterCustomer = ref(false);
 const pendingQuotationAfterCustomer = ref(false);
+const pendingGatewayPayment = ref(null);
+const showPaymentRequestDialog = ref(false);
 const logoutAfterClose = ref(false);
 const editCustomer = ref(null); // Customer being edited (null for create mode)
 const showClearCacheDialog = ref(false);
@@ -2293,6 +2302,10 @@ async function handlePaymentCompleted(paymentData) {
 			showWarning(__("Reconnect to finish this quotation invoice."));
 			return;
 		}
+		if (offlineStore.isOffline && paymentData.payment_gateway_account) {
+			showWarning(__("Online payment gateways are not available offline."));
+			return;
+		}
 
 		const customerValue = cartStore.customer?.name || cartStore.customer;
 		if (!customerValue && !shiftStore.profileCustomer) {
@@ -2500,6 +2513,7 @@ async function handlePaymentCompleted(paymentData) {
 				dgiiEcfType: paymentData.dgii_ecf_type || null,
 				dgiiCustomerTaxId: paymentData.dgii_customer_tax_id || null,
 				dgiiEcf44TaxAdjustment: paymentData.dgii_ecf44_tax_adjustment || null,
+				paymentGatewayAccount: paymentData.payment_gateway_account || null,
 			});
 
 			if (result) {
@@ -2530,6 +2544,7 @@ async function handlePaymentCompleted(paymentData) {
 				const invoiceName = result.name || result.message?.name || __("Unknown");
 				const invoiceTotal = result.grand_total || result.total || 0;
 				const paidAmount = paymentData.paid_amount || invoiceTotal;
+				const gatewayAccount = paymentData.payment_gateway_account || null;
 
 				uiStore.showPaymentDialog = false;
 				cartStore.clearCart({ returnSerials: false });
@@ -2539,6 +2554,13 @@ async function handlePaymentCompleted(paymentData) {
 				// Delete draft after successful submission
 				if (draftIdToDelete) {
 					draftsStore.deleteDraft(draftIdToDelete);
+				}
+				if (gatewayAccount) {
+					pendingGatewayPayment.value = {
+						invoiceName,
+						paymentGatewayAccount: gatewayAccount,
+					};
+					showPaymentRequestDialog.value = true;
 				}
 
 				// Refresh stock - Direct API (50-200ms), no Socket.IO lag!
@@ -2558,14 +2580,22 @@ async function handlePaymentCompleted(paymentData) {
 				if (shiftStore.autoPrintEnabled || posSettingsStore.silentPrint) {
 					try {
 						await handlePrintInvoice({ name: invoiceName });
-						showSuccess(__("Invoice {0} created and sent to printer", [invoiceName]));
+						showSuccess(
+							gatewayAccount
+								? __("Invoice {0} created; online payment is pending.", [invoiceName])
+								: __("Invoice {0} created and sent to printer", [invoiceName])
+						);
 					} catch (error) {
 						log.error("Auto-print error:", error);
 						showWarning(__("Invoice {0} created but print failed", [invoiceName]));
 					}
 				} else {
-					uiStore.showSuccess(invoiceName, invoiceTotal, paidAmount);
-					showSuccess(__("Invoice {0} created successfully", [invoiceName]));
+					if (gatewayAccount) {
+						showSuccess(__("Invoice {0} created; online payment is pending.", [invoiceName]));
+					} else {
+						uiStore.showSuccess(invoiceName, invoiceTotal, paidAmount);
+						showSuccess(__("Invoice {0} created successfully", [invoiceName]));
+					}
 				}
 			}
 		}
@@ -2593,6 +2623,13 @@ async function handlePaymentCompleted(paymentData) {
 			showWarning(errorContext.message);
 		}
 	}
+}
+
+function handleGatewayPaymentConfirmed() {
+	loadInvoiceHistoryData().catch((error) =>
+		log.debug("Invoice history refresh after gateway payment failed:", error)
+	)
+	showSuccess(__("Online payment confirmed"))
 }
 
 function handleClearCart() {

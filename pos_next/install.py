@@ -580,7 +580,8 @@ def reclaim_pos_settings_doctype(quiet=False):
 		frappe.db.commit()
 		frappe.db.sql("DROP TABLE IF EXISTS `tabPOS Settings`")
 		frappe.db.commit()
-		frappe.db.sql("DELETE FROM `tabSingles` WHERE doctype = 'POS Settings'")
+		# Preserve ERPNext's native singleton values so they are restored when
+		# its POS Settings DocType is synced again after POS Next is uninstalled.
 		frappe.db.sql("DELETE FROM `tabDocField` WHERE parent = 'POS Settings'")
 		frappe.db.sql("DELETE FROM `tabDocPerm` WHERE parent = 'POS Settings'")
 		frappe.db.sql("DELETE FROM `tabDocType` WHERE name = 'POS Settings'")
