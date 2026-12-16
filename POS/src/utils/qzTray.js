@@ -227,6 +227,7 @@ export async function findPrinters() {
  * @param {string} html - Full HTML document string to print
  * @param {string} [printerName] - Target printer. Falls back to saved printer.
  * @param {Object} [options] - Extra print options
+ * @param {number} [options.width] - Paper width in mm (default 80)
  * @param {string} [options.orientation] - "portrait" | "landscape" (default "portrait")
  * @returns {Promise<boolean>} true if print was dispatched successfully
  */
@@ -243,13 +244,17 @@ export async function printHTML(html, printerName, options = {}) {
 		throw new Error("No printer selected. Please select a printer in POS Settings.");
 	}
 
-	const configOptions = {
+	const config = qz.configs.create(printer, {
+		size: {
+			width: options.width || 80,
+			height: null, // auto height for receipts
+		},
+		units: "mm",
 		orientation: options.orientation || "portrait",
 		margins: { top: 0, right: 0, bottom: 0, left: 0 },
 		colorType: "grayscale",
 		interpolation: "nearest-neighbor",
-	};
-	const config = qz.configs.create(printer, configOptions);
+	});
 
 	const data = [
 		{

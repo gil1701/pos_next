@@ -1191,8 +1191,9 @@ import { cacheOfflineReceiptPayload } from "@/utils/offline/offlineReceiptCache"
 import { cacheInvoiceHistory, getCachedInvoiceHistory } from "@/utils/offline/sync";
 import {
 	hydrateLocalOnlyInvoice,
-	openInvoicePrintWindow,
-	printInvoiceForPOS,
+	printInvoice,
+	printInvoiceByName,
+	printWithSilentFallback,
 } from "@/utils/printInvoice";
 import { qzConnected, connect as qzConnect, disconnect as qzDisconnect } from "@/utils/qzTray";
 
@@ -2480,7 +2481,7 @@ async function handlePaymentCompleted(paymentData) {
 
 			if (shiftStore.autoPrintEnabled || posSettingsStore.silentPrint) {
 				try {
-					await handlePrintInvoice({ name: offlineReceiptName }, { automatic: true });
+					await handlePrintInvoice({ name: offlineReceiptName });
 					showSuccess(
 						__(
 							"Invoice {0} saved offline and sent to printer — will sync when online",
@@ -2578,7 +2579,7 @@ async function handlePaymentCompleted(paymentData) {
 
 				if (shiftStore.autoPrintEnabled || posSettingsStore.silentPrint) {
 					try {
-						await handlePrintInvoice({ name: invoiceName }, { automatic: true });
+						await handlePrintInvoice({ name: invoiceName });
 						showSuccess(
 							gatewayAccount
 								? __("Invoice {0} created; online payment is pending.", [invoiceName])
@@ -3033,7 +3034,7 @@ function handleReturnCreated(returnInvoice) {
 		returnInvoice?.ecf_credit_note?.encf &&
 		(shiftStore.autoPrintEnabled || posSettingsStore.silentPrint)
 	) {
-		handlePrintInvoice({ name: returnInvoice.name }, { automatic: true });
+		handlePrintInvoice({ name: returnInvoice.name });
 	}
 }
 
@@ -3540,24 +3541,7 @@ function handleViewInvoice(invoice) {
 }
 
 // Centralized print handler - uses printInvoice.js utilities
-async function handlePrintInvoice(invoiceData, { automatic = false } = {}) {
-	const silent = automatic && posSettingsStore.silentPrint;
-	let printWindow = null;
-	if (!silent) {
-		try {
-			// Reserve the popup while the browser still considers this a direct user action.
-			printWindow = openInvoicePrintWindow();
-		} catch (error) {
-			log.error("Could not open invoice print window:", error);
-			window.frappe?.msgprint({
-				title: "Error",
-				message: error.message || "Failed to open invoice print window",
-				indicator: "red",
-			});
-			return;
-		}
-	}
-
+async function handlePrintInvoice(invoiceData) {
 	try {
 		invoiceData = await hydrateLocalOnlyInvoice(invoiceData || {});
 		const offlineSnapshot = uiStore.lastOfflinePrintDoc;
@@ -3569,16 +3553,24 @@ async function handlePrintInvoice(invoiceData, { automatic = false } = {}) {
 			invoiceData = offlineSnapshot;
 		}
 
-		// Manual printing always opens the browser dialog so the user can choose a printer.
-		const result = await printInvoiceForPOS(invoiceData, {
-			silent,
-			printWindow,
-		});
-		if (result?.method === "browser" && silent) {
-			log.info("Used browser print fallback");
+		// Silent print path — send directly to thermal printer via QZ Tray
+		if (posSettingsStore.silentPrint) {
+			const result = await printWithSilentFallback(invoiceData);
+			if (result.method === "browser") {
+				log.info("Used browser print fallback");
+			}
+			return;
+		}
+
+		// Standard browser print path
+		if (invoiceData.items && Array.isArray(invoiceData.items)) {
+			await printInvoice(invoiceData);
+		} else {
+			// If it's just an invoice object with name, fetch and print
+			// printInvoiceByName will automatically fetch the print format from the invoice's POS Profile
+			await printInvoiceByName(invoiceData.name);
 		}
 	} catch (error) {
-		printWindow?.close?.();
 		log.error("Error printing invoice:", error);
 		window.frappe?.msgprint({
 			title: "Error",

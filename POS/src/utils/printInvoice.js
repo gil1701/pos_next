@@ -16,7 +16,8 @@ import {
 import { getPrintLanguage, translatePrintLabel } from "@/utils/printLanguage";
 
 const log = logger.create("PrintInvoice");
-const POS_RECEIPT_PRINT_FORMAT = "POS Next Receipt";
+
+const DEFAULT_PRINT_FORMAT = "POS Next Receipt";
 
 // ============================================================================
 // Shared helpers
@@ -162,7 +163,7 @@ const RECEIPT_STYLES = `
 	* { margin: 0; padding: 0; box-sizing: border-box; }
 	body {
 		font-family: 'Courier New', monospace;
-		padding: 10px; width: 100%; margin: 0; max-width: 100%;
+		padding: 10px; width: 80mm; margin: 0; max-width: 80mm;
 		font-weight: bold; color: black;
 	}
 	.receipt { width: 100%; }
@@ -196,8 +197,8 @@ const RECEIPT_STYLES = `
 	}
 	.footer { text-align: center; margin-top: 20px; padding-top: 10px; border-top: 2px dashed #000; font-size: 11px; }
 	@media print {
-		@page { margin: 0; }
-		body { width: 100%; padding: 5mm; margin: 0; }
+		@page { size: 80mm auto; margin: 0; }
+		body { width: 80mm; padding: 5mm; margin: 0; }
 		.no-print { display: none; }
 	}
 `;
@@ -428,123 +429,51 @@ function buildReceiptDocumentHTML(invoiceData, { includeControls = false } = {})
 		</html>`;
 }
 
+/**
+ * Resolve print format & letterhead from a POS Profile.
+ * Returns defaults when the profile lookup fails so callers always get a value.
+ */
+async function resolvePrintSettings(posProfile, printFormat, letterhead) {
+	if (printFormat) return { printFormat, letterhead };
+
+	if (posProfile) {
+		try {
+			const doc = await call("frappe.client.get", {
+				doctype: "POS Profile",
+				name: posProfile,
+			});
+			if (doc) {
+				return {
+					printFormat: doc.print_format || DEFAULT_PRINT_FORMAT,
+					letterhead: letterhead || doc.letter_head || null,
+				};
+			}
+		} catch (err) {
+			log.warn("Could not fetch POS Profile print settings:", err);
+		}
+	}
+
+	return { printFormat: DEFAULT_PRINT_FORMAT, letterhead };
+}
+
 // ============================================================================
-// Browser printing (opens the local compact receipt in a new window)
+// Browser printing (opens /printview in a new window)
 // ============================================================================
 
-async function hydrateDgiiReceiptData(invoiceData) {
-	if (isLocalOnlyInvoiceName(invoiceData?.name) || !invoiceData?.dgii_ecf_type) return invoiceData;
-
-	const [qrResult, expiryResult, issuerResult] = await Promise.allSettled([
-		call("pos_next.api.dgii.get_pos_invoice_ecf_qr", { invoice_name: invoiceData.name }),
-		call("pos_next.api.dgii.get_pos_invoice_ecf_expiry_date", {
-			invoice_name: invoiceData.name,
-		}),
-		call("pos_next.api.dgii.get_pos_invoice_issuer_tax_id", {
-			invoice_name: invoiceData.name,
-		}),
-	]);
-	if (qrResult.status === "fulfilled") {
-		invoiceData.dgii_qr = qrResult.value?.message || qrResult.value;
-	} else {
-		log.warn("Could not load the DGII QR for compact receipt:", qrResult.reason?.message || qrResult.reason);
-	}
-	if (expiryResult.status === "fulfilled") {
-		invoiceData.sequence_expiry_date = expiryResult.value?.message || expiryResult.value;
-	} else {
-		log.warn(
-			"Could not load the e-CF sequence expiry date for compact receipt:",
-			expiryResult.reason?.message || expiryResult.reason
-		);
-	}
-	if (issuerResult.status === "fulfilled") {
-		invoiceData.company_tax_id = issuerResult.value?.message || issuerResult.value;
-	} else {
-		log.warn(
-			"Could not load the issuer tax ID for compact receipt:",
-			issuerResult.reason?.message || issuerResult.reason
-		);
-	}
-	return invoiceData;
-}
-
-function makeReceiptPaperAgnostic(html) {
-	return String(html)
-		.replace(/\bsize\s*:\s*80mm(?:\s+auto)?\s*;?/gi, "")
-		.replace(/\b(width|max-width)\s*:\s*80mm\b/gi, (_, property) => `${property}: 100%`);
-}
-
-async function getServerReceiptDocumentHTML(invoiceName) {
-	const result = await call("frappe.www.printview.get_html_and_style", {
-		doc: "Sales Invoice",
-		name: invoiceName,
-		print_format: POS_RECEIPT_PRINT_FORMAT,
-		no_letterhead: 1,
-		_lang: getPrintLanguage(),
-	});
-
-	const html = result?.html || result?.message?.html;
-	const style = result?.style || result?.message?.style || "";
-	if (!html) throw new Error("Failed to get print HTML from server");
-
-	return `<!DOCTYPE html>
-<html>
-<head><meta charset="UTF-8"><style>${makeReceiptPaperAgnostic(style)}</style></head>
-<body>${makeReceiptPaperAgnostic(html)}</body>
-</html>`;
-}
-
-export function openInvoicePrintWindow() {
-	const printWindow = window.open("", "_blank", "width=350,height=600");
-	if (!printWindow) {
-		log.error("Cannot open print window — popup blocked.");
-		throw new Error(__("Popup blocked — check your browser settings."));
-	}
-	return printWindow;
-}
-
-function prepareInvoicePrint(printWindow) {
-	let printScheduled = false;
-	const requestPrint = () => {
-		if (printScheduled || printWindow.closed) return;
-		printScheduled = true;
-		setTimeout(() => {
-			if (printWindow.closed) return;
-			printWindow.focus?.();
-			printWindow.print();
-		}, 250);
-	};
-	printWindow.onload = requestPrint;
-	return requestPrint;
-}
-
-async function printServerReceipt(invoiceName, reservedPrintWindow = null) {
-	const printWindow = reservedPrintWindow || openInvoicePrintWindow();
-
-	try {
-		const printContent = await getServerReceiptDocumentHTML(invoiceName);
-		const requestPrint = prepareInvoicePrint(printWindow);
-		printWindow.document.write(printContent);
-		printWindow.document.close();
-		setTimeout(requestPrint, 500);
-		return true;
-	} catch (error) {
-		printWindow.close?.();
-		throw error;
-	}
-}
-
-/** Use the shared Frappe receipt format online and the local template offline. */
-export async function printInvoice(invoiceData, { printWindow = null } = {}) {
+/**
+ * Open Frappe's /printview in a new browser window.
+ * The page includes trigger_print=1 so the OS print dialog appears automatically.
+ * Falls back to the hardcoded receipt template if the popup is blocked.
+ */
+export async function printInvoice(invoiceData, printFormat = null, letterhead = null) {
 	try {
 		if (!invoiceData?.name) throw new Error("Invalid invoice data");
 
-		if (!isLocalOnlyInvoiceName(invoiceData.name)) {
-			return await printServerReceipt(invoiceData.name, printWindow);
-		}
+		invoiceData = await hydrateLocalOnlyInvoice(invoiceData);
 
-		const receiptData = await hydrateLocalOnlyInvoice(invoiceData);
-		if (isLocalOnlyInvoiceName(receiptData.name) && !receiptData.items?.length) {
+		// Pending offline / local IDs are not in ERPNext — use embedded receipt HTML.
+		if (isLocalOnlyInvoiceName(invoiceData.name)) {
+			if (invoiceData.items?.length > 0) return printInvoiceCustom(invoiceData);
 			throw new Error(
 				__(
 					"This offline receipt is no longer in browser storage. Sync the invoice, then print from history."
@@ -552,16 +481,71 @@ export async function printInvoice(invoiceData, { printWindow = null } = {}) {
 			);
 		}
 
-		return printInvoiceCustom(receiptData, { printWindow });
+		const doctype = invoiceData.doctype || "Sales Invoice";
+		const format = printFormat || DEFAULT_PRINT_FORMAT;
+
+		const params = new URLSearchParams({
+			doctype,
+			name: invoiceData.name,
+			format,
+			no_letterhead: letterhead ? 0 : 1,
+			_lang: getPrintLanguage(),
+			trigger_print: 1,
+			_t: Date.now(),
+		});
+		if (letterhead) params.append("letterhead", letterhead);
+
+		const printWindow = window.open(`/printview?${params}`, "_blank", "width=800,height=600");
+		if (!printWindow) {
+			throw new Error("Popup blocked — check your browser settings.");
+		}
+		return true;
 	} catch (error) {
-		log.error("Invoice browser print failed:", error);
-		throw error;
+		log.error("Browser print failed:", error);
+		if (isLocalOnlyInvoiceName(invoiceData?.name) && !(invoiceData.items?.length > 0)) {
+			throw error;
+		}
+		if (!isLocalOnlyInvoiceName(invoiceData?.name) && invoiceData?.dgii_ecf_type) {
+			const [qrResult, expiryResult, issuerResult] = await Promise.allSettled([
+				call("pos_next.api.dgii.get_pos_invoice_ecf_qr", { invoice_name: invoiceData.name }),
+				call("pos_next.api.dgii.get_pos_invoice_ecf_expiry_date", {
+					invoice_name: invoiceData.name,
+				}),
+				call("pos_next.api.dgii.get_pos_invoice_issuer_tax_id", {
+					invoice_name: invoiceData.name,
+				}),
+			]);
+			if (qrResult.status === "fulfilled") {
+				invoiceData.dgii_qr = qrResult.value?.message || qrResult.value;
+			} else {
+				log.warn("Could not load the DGII QR for local receipt fallback:", qrResult.reason?.message || qrResult.reason);
+			}
+			if (expiryResult.status === "fulfilled") {
+				invoiceData.sequence_expiry_date = expiryResult.value?.message || expiryResult.value;
+			} else {
+				log.warn(
+					"Could not load the e-CF sequence expiry date for local receipt fallback:",
+					expiryResult.reason?.message || expiryResult.reason
+				);
+			}
+			if (issuerResult.status === "fulfilled") {
+				invoiceData.company_tax_id = issuerResult.value?.message || issuerResult.value;
+			} else {
+				log.warn(
+					"Could not load the issuer tax ID for local receipt fallback:",
+					issuerResult.reason?.message || issuerResult.reason
+				);
+			}
+		}
+		return printInvoiceCustom(invoiceData);
 	}
 }
 
-/** Fetch an invoice by name and print using the server or local offline format. */
-export async function printInvoiceByName(invoiceName, { printWindow = null } = {}) {
-	if (!invoiceName) throw new Error("Invoice name is required");
+/**
+ * Fetch an invoice by name, resolve its POS Profile print settings,
+ * then open the browser print window.
+ */
+export async function printInvoiceByName(invoiceName, printFormat = null, letterhead = null) {
 	if (isLocalOnlyInvoiceName(invoiceName)) {
 		const localDoc = await hydrateLocalOnlyInvoice({ name: invoiceName });
 		if (!localDoc.items?.length) {
@@ -571,9 +555,16 @@ export async function printInvoiceByName(invoiceName, { printWindow = null } = {
 				)
 			);
 		}
-		return printInvoice(localDoc, { printWindow });
+		const settings = await resolvePrintSettings(localDoc.pos_profile, printFormat, letterhead);
+		return printInvoice(localDoc, settings.printFormat, settings.letterhead);
 	}
-	return printServerReceipt(invoiceName, printWindow);
+	const invoiceDoc = await call("pos_next.api.invoices.get_invoice", {
+		invoice_name: invoiceName,
+	});
+	if (!invoiceDoc) throw new Error("Invoice not found");
+
+	const settings = await resolvePrintSettings(invoiceDoc.pos_profile, printFormat, letterhead);
+	return printInvoice(invoiceDoc, settings.printFormat, settings.letterhead);
 }
 
 // ============================================================================
@@ -603,9 +594,15 @@ export async function silentPrintDoc(doctype, name, printFormat) {
 	return true;
 }
 
-/** Fetch and silently print an invoice using the server or local receipt format. */
-export async function silentPrintInvoice(invoiceName) {
-	if (!invoiceName) throw new Error("Invoice name is required");
+/**
+ * Fetch the server-rendered print HTML and send it to a thermal printer
+ * via QZ Tray. Uses Frappe's get_html_and_style API which returns the
+ * print format HTML + its inline styles (standard.css, print style, custom CSS).
+ * Note: print.bundle.css (Bootstrap grid/tables) is NOT included — print
+ * formats that rely on Bootstrap layout classes may render differently.
+ * Paper size and margins are controlled by the QZ Tray config in qzTray.js.
+ */
+export async function silentPrintInvoice(invoiceName, printFormat = null) {
 	if (isLocalOnlyInvoiceName(invoiceName)) {
 		const doc = await hydrateLocalOnlyInvoice({ name: invoiceName });
 		if (doc.items?.length > 0) return silentPrintInvoiceFromDoc(doc);
@@ -615,15 +612,17 @@ export async function silentPrintInvoice(invoiceName) {
 			)
 		);
 	}
-	const fullHTML = await getServerReceiptDocumentHTML(invoiceName);
-	await qzPrintHTML(fullHTML);
-	log.info(`Silent print (server receipt) for ${invoiceName}`);
+	const format = printFormat || DEFAULT_PRINT_FORMAT;
+
+	await silentPrintDoc("Sales Invoice", invoiceName, format);
+	log.info(`Silent print sent for ${invoiceName}`);
 	return true;
 }
 
-/** Silent-print a full local invoice dict using the local receipt HTML. */
+/**
+ * Silent-print a full invoice dict using the same HTML as the offline receipt fallback.
+ */
 export async function silentPrintInvoiceFromDoc(invoiceData) {
-	await hydrateDgiiReceiptData(invoiceData);
 	const fullHTML = buildReceiptDocumentHTML(invoiceData, { includeControls: false });
 	await qzPrintHTML(fullHTML);
 	log.info(`Silent print (local receipt) for ${invoiceData?.name}`);
@@ -636,20 +635,20 @@ export async function silentPrintInvoiceFromDoc(invoiceData) {
  * silentPrintInvoice → qzPrintHTML → connect() handles auto-reconnect
  * internally, so no separate connection logic is needed here.
  */
-export async function printWithSilentFallback(invoiceData) {
-	const receiptData = await hydrateLocalOnlyInvoice(invoiceData);
-	const invoiceName = receiptData?.name;
+export async function printWithSilentFallback(invoiceData, printFormat = null) {
+	invoiceData = await hydrateLocalOnlyInvoice(invoiceData);
+	const invoiceName = invoiceData?.name;
 	if (!invoiceName) throw new Error("Invalid invoice data — missing name");
 
-	if (isLocalOnlyInvoiceName(invoiceName) && receiptData.items?.length > 0) {
+	if (isLocalOnlyInvoiceName(invoiceName) && invoiceData.items?.length > 0) {
 		try {
-			await silentPrintInvoiceFromDoc(receiptData);
+			await silentPrintInvoiceFromDoc(invoiceData);
 			return { method: "silent", success: true };
 		} catch (err) {
 			log.warn("Silent local receipt failed, falling back to browser:", err?.message || err);
 		}
 		try {
-			printInvoiceCustom(receiptData);
+			printInvoiceCustom(invoiceData);
 			return { method: "browser", success: true };
 		} catch (err) {
 			log.error("Browser print for local receipt failed:", err);
@@ -658,14 +657,14 @@ export async function printWithSilentFallback(invoiceData) {
 	}
 
 	try {
-		await silentPrintInvoice(invoiceName);
+		await silentPrintInvoice(invoiceName, printFormat);
 		return { method: "silent", success: true };
 	} catch (err) {
 		log.warn("Silent print failed, falling back to browser:", err?.message || err);
 	}
 
 	try {
-		await printInvoiceByName(invoiceName);
+		await printInvoiceByName(invoiceName, printFormat);
 		return { method: "browser", success: true };
 	} catch (err) {
 		log.error("Browser print fallback also failed:", err);
@@ -673,29 +672,28 @@ export async function printWithSilentFallback(invoiceData) {
 	}
 }
 
-/** Route POS invoices to the browser dialog unless silent printing is requested. */
-export async function printInvoiceForPOS(
-	invoiceData,
-	{ silent = false, printWindow = null } = {}
-) {
-	if (silent) return printWithSilentFallback(invoiceData);
-	if (Array.isArray(invoiceData?.items)) return printInvoice(invoiceData, { printWindow });
-	return printInvoiceByName(invoiceData?.name, { printWindow });
-}
-
 // ============================================================================
-// Local compact receipt
+// Hardcoded receipt fallback (used only when /printview popup is blocked)
 // ============================================================================
 
-/** Renders the local compact receipt in a popup window. */
-export function printInvoiceCustom(invoiceData, { printWindow: reservedPrintWindow = null } = {}) {
-	const printWindow = reservedPrintWindow || openInvoicePrintWindow();
+/**
+ * Renders the receipt locally in a popup window. Used offline, for pending
+ * local-only invoices, and as the fallback when /printview is unavailable.
+ */
+export function printInvoiceCustom(invoiceData) {
+	const printWindow = window.open("", "_blank", "width=350,height=600");
+	if (!printWindow) {
+		log.error("Cannot open print window — popup blocked.");
+		throw new Error(__("Popup blocked — check your browser settings."));
+	}
+
 	const printContent = buildReceiptDocumentHTML(invoiceData, { includeControls: true });
 
-	const requestPrint = prepareInvoicePrint(printWindow);
 	printWindow.document.write(printContent);
 	printWindow.document.close();
-	setTimeout(requestPrint, 500);
+	printWindow.onload = () => {
+		setTimeout(() => printWindow.print(), 250);
+	};
 	flagOfflineInvoicePrinted(invoiceData?.name);
 	return true;
 }

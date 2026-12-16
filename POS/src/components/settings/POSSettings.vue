@@ -769,7 +769,7 @@
 												:label="__('Silent Print')"
 												:description="
 													__(
-														'Send automatically printed receipts directly to a thermal printer via QZ Tray (no browser dialog)'
+														'Send receipts directly to a thermal printer via QZ Tray (no browser dialog)'
 													)
 												"
 											/>
