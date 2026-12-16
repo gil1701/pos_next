@@ -503,16 +503,30 @@ export function openInvoicePrintWindow() {
 	return printWindow;
 }
 
+function prepareInvoicePrint(printWindow) {
+	let printScheduled = false;
+	const requestPrint = () => {
+		if (printScheduled || printWindow.closed) return;
+		printScheduled = true;
+		setTimeout(() => {
+			if (printWindow.closed) return;
+			printWindow.focus?.();
+			printWindow.print();
+		}, 250);
+	};
+	printWindow.onload = requestPrint;
+	return requestPrint;
+}
+
 async function printServerReceipt(invoiceName, reservedPrintWindow = null) {
 	const printWindow = reservedPrintWindow || openInvoicePrintWindow();
 
 	try {
 		const printContent = await getServerReceiptDocumentHTML(invoiceName);
-		printWindow.onload = () => {
-			setTimeout(() => printWindow.print(), 250);
-		};
+		const requestPrint = prepareInvoicePrint(printWindow);
 		printWindow.document.write(printContent);
 		printWindow.document.close();
+		setTimeout(requestPrint, 500);
 		return true;
 	} catch (error) {
 		printWindow.close?.();
@@ -678,11 +692,10 @@ export function printInvoiceCustom(invoiceData, { printWindow: reservedPrintWind
 	const printWindow = reservedPrintWindow || openInvoicePrintWindow();
 	const printContent = buildReceiptDocumentHTML(invoiceData, { includeControls: true });
 
-	printWindow.onload = () => {
-		setTimeout(() => printWindow.print(), 250);
-	};
+	const requestPrint = prepareInvoicePrint(printWindow);
 	printWindow.document.write(printContent);
 	printWindow.document.close();
+	setTimeout(requestPrint, 500);
 	flagOfflineInvoicePrinted(invoiceData?.name);
 	return true;
 }

@@ -44,6 +44,7 @@ declare module 'vue' {
     OfflineShiftWarning: typeof import('./src/components/sale/OfflineShiftWarning.vue')['default']
     PartialPayments: typeof import('./src/components/partials/PartialPayments.vue')['default']
     PaymentDialog: typeof import('./src/components/sale/PaymentDialog.vue')['default']
+    PaymentRequestDialog: typeof import('./src/components/sale/PaymentRequestDialog.vue')['default']
     PhoneInput: typeof import('./src/components/common/PhoneInput.vue')['default']
     PickerDialogFooter: typeof import('./src/components/sale/PickerDialogFooter.vue')['default']
     POSHeader: typeof import('./src/components/pos/POSHeader.vue')['default']

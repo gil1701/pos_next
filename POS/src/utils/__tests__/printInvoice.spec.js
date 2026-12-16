@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/utils/apiWrapper", () => ({ call: vi.fn() }))
 vi.mock("@/utils/offline/offlineReceiptCache", () => ({
@@ -27,6 +27,10 @@ import { translatePrintLabel } from "../printLanguage"
 import { call } from "@/utils/apiWrapper"
 import { offlineWorker } from "@/utils/offline/workerClient"
 import { printHTML as qzPrintHTML } from "@/utils/qzTray"
+
+afterEach(() => {
+	vi.useRealTimers()
+})
 
 describe("local receipt footer", () => {
 	const invoice = {
@@ -240,6 +244,29 @@ describe("invoice printing", () => {
 		expect(printWindow.document.write).toHaveBeenCalledWith(
 			expect.stringContaining("Reserved receipt")
 		)
+		open.mockRestore()
+	})
+
+	it("opens the printer dialog when the popup load event does not fire", async () => {
+		vi.useFakeTimers()
+		const printWindow = {
+			document: { write: vi.fn(), close: vi.fn() },
+			focus: vi.fn(),
+			print: vi.fn(),
+			onload: null,
+			closed: false,
+		}
+		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<div>Receipt without load event</div>",
+			style: "",
+		})
+
+		await printInvoiceForPOS({ name: "ACC-SINV-NO-LOAD" })
+		await vi.advanceTimersByTimeAsync(750)
+
+		expect(printWindow.focus).toHaveBeenCalledOnce()
+		expect(printWindow.print).toHaveBeenCalledOnce()
 		open.mockRestore()
 	})
 
