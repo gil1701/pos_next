@@ -17,6 +17,7 @@ vi.mock("@/utils/qzTray", () => ({ printHTML: vi.fn() }))
 
 import {
 	buildReceiptHTML,
+	openInvoicePrintWindow,
 	printInvoice,
 	printInvoiceByName,
 	printInvoiceForPOS,
@@ -217,6 +218,28 @@ describe("invoice printing", () => {
 		expect(printedHTML).not.toMatch(/@page[^}]*size\s*:/i)
 		expect(printedHTML).toContain("width: 100%")
 		expect(printedHTML).toContain("Complete server receipt")
+		open.mockRestore()
+	})
+
+	it("prints into a window reserved synchronously by the user action", async () => {
+		const printWindow = {
+			document: { write: vi.fn(), close: vi.fn() },
+			print: vi.fn(),
+			onload: null,
+		}
+		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
+		const reservedWindow = openInvoicePrintWindow()
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<div>Reserved receipt</div>",
+			style: "",
+		})
+
+		await printInvoiceForPOS({ name: "ACC-SINV-RESERVED" }, { printWindow: reservedWindow })
+
+		expect(open).toHaveBeenCalledOnce()
+		expect(printWindow.document.write).toHaveBeenCalledWith(
+			expect.stringContaining("Reserved receipt")
+		)
 		open.mockRestore()
 	})
 

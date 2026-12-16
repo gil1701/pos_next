@@ -1191,6 +1191,7 @@ import { cacheOfflineReceiptPayload } from "@/utils/offline/offlineReceiptCache"
 import { cacheInvoiceHistory, getCachedInvoiceHistory } from "@/utils/offline/sync";
 import {
 	hydrateLocalOnlyInvoice,
+	openInvoicePrintWindow,
 	printInvoiceForPOS,
 } from "@/utils/printInvoice";
 import { qzConnected, connect as qzConnect, disconnect as qzDisconnect } from "@/utils/qzTray";
@@ -3540,6 +3541,23 @@ function handleViewInvoice(invoice) {
 
 // Centralized print handler - uses printInvoice.js utilities
 async function handlePrintInvoice(invoiceData, { automatic = false } = {}) {
+	const silent = automatic && posSettingsStore.silentPrint;
+	let printWindow = null;
+	if (!silent) {
+		try {
+			// Reserve the popup while the browser still considers this a direct user action.
+			printWindow = openInvoicePrintWindow();
+		} catch (error) {
+			log.error("Could not open invoice print window:", error);
+			window.frappe?.msgprint({
+				title: "Error",
+				message: error.message || "Failed to open invoice print window",
+				indicator: "red",
+			});
+			return;
+		}
+	}
+
 	try {
 		invoiceData = await hydrateLocalOnlyInvoice(invoiceData || {});
 		const offlineSnapshot = uiStore.lastOfflinePrintDoc;
@@ -3553,12 +3571,14 @@ async function handlePrintInvoice(invoiceData, { automatic = false } = {}) {
 
 		// Manual printing always opens the browser dialog so the user can choose a printer.
 		const result = await printInvoiceForPOS(invoiceData, {
-			silent: automatic && posSettingsStore.silentPrint,
+			silent,
+			printWindow,
 		});
-		if (result?.method === "browser" && automatic && posSettingsStore.silentPrint) {
+		if (result?.method === "browser" && silent) {
 			log.info("Used browser print fallback");
 		}
 	} catch (error) {
+		printWindow?.close?.();
 		log.error("Error printing invoice:", error);
 		window.frappe?.msgprint({
 			title: "Error",

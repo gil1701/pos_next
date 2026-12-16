@@ -494,12 +494,17 @@ async function getServerReceiptDocumentHTML(invoiceName) {
 </html>`;
 }
 
-async function printServerReceipt(invoiceName) {
+export function openInvoicePrintWindow() {
 	const printWindow = window.open("", "_blank", "width=350,height=600");
 	if (!printWindow) {
 		log.error("Cannot open print window — popup blocked.");
 		throw new Error(__("Popup blocked — check your browser settings."));
 	}
+	return printWindow;
+}
+
+async function printServerReceipt(invoiceName, reservedPrintWindow = null) {
+	const printWindow = reservedPrintWindow || openInvoicePrintWindow();
 
 	try {
 		const printContent = await getServerReceiptDocumentHTML(invoiceName);
@@ -516,12 +521,12 @@ async function printServerReceipt(invoiceName) {
 }
 
 /** Use the shared Frappe receipt format online and the local template offline. */
-export async function printInvoice(invoiceData) {
+export async function printInvoice(invoiceData, { printWindow = null } = {}) {
 	try {
 		if (!invoiceData?.name) throw new Error("Invalid invoice data");
 
 		if (!isLocalOnlyInvoiceName(invoiceData.name)) {
-			return await printServerReceipt(invoiceData.name);
+			return await printServerReceipt(invoiceData.name, printWindow);
 		}
 
 		const receiptData = await hydrateLocalOnlyInvoice(invoiceData);
@@ -533,7 +538,7 @@ export async function printInvoice(invoiceData) {
 			);
 		}
 
-		return printInvoiceCustom(receiptData);
+		return printInvoiceCustom(receiptData, { printWindow });
 	} catch (error) {
 		log.error("Invoice browser print failed:", error);
 		throw error;
@@ -541,7 +546,7 @@ export async function printInvoice(invoiceData) {
 }
 
 /** Fetch an invoice by name and print using the server or local offline format. */
-export async function printInvoiceByName(invoiceName) {
+export async function printInvoiceByName(invoiceName, { printWindow = null } = {}) {
 	if (!invoiceName) throw new Error("Invoice name is required");
 	if (isLocalOnlyInvoiceName(invoiceName)) {
 		const localDoc = await hydrateLocalOnlyInvoice({ name: invoiceName });
@@ -552,9 +557,9 @@ export async function printInvoiceByName(invoiceName) {
 				)
 			);
 		}
-		return printInvoice(localDoc);
+		return printInvoice(localDoc, { printWindow });
 	}
-	return printServerReceipt(invoiceName);
+	return printServerReceipt(invoiceName, printWindow);
 }
 
 // ============================================================================
@@ -655,10 +660,13 @@ export async function printWithSilentFallback(invoiceData) {
 }
 
 /** Route POS invoices to the browser dialog unless silent printing is requested. */
-export async function printInvoiceForPOS(invoiceData, { silent = false } = {}) {
+export async function printInvoiceForPOS(
+	invoiceData,
+	{ silent = false, printWindow = null } = {}
+) {
 	if (silent) return printWithSilentFallback(invoiceData);
-	if (Array.isArray(invoiceData?.items)) return printInvoice(invoiceData);
-	return printInvoiceByName(invoiceData?.name);
+	if (Array.isArray(invoiceData?.items)) return printInvoice(invoiceData, { printWindow });
+	return printInvoiceByName(invoiceData?.name, { printWindow });
 }
 
 // ============================================================================
@@ -666,20 +674,15 @@ export async function printInvoiceForPOS(invoiceData, { silent = false } = {}) {
 // ============================================================================
 
 /** Renders the local compact receipt in a popup window. */
-export function printInvoiceCustom(invoiceData) {
-	const printWindow = window.open("", "_blank", "width=350,height=600");
-	if (!printWindow) {
-		log.error("Cannot open print window — popup blocked.");
-		throw new Error(__("Popup blocked — check your browser settings."));
-	}
-
+export function printInvoiceCustom(invoiceData, { printWindow: reservedPrintWindow = null } = {}) {
+	const printWindow = reservedPrintWindow || openInvoicePrintWindow();
 	const printContent = buildReceiptDocumentHTML(invoiceData, { includeControls: true });
 
-	printWindow.document.write(printContent);
-	printWindow.document.close();
 	printWindow.onload = () => {
 		setTimeout(() => printWindow.print(), 250);
 	};
+	printWindow.document.write(printContent);
+	printWindow.document.close();
 	flagOfflineInvoicePrinted(invoiceData?.name);
 	return true;
 }
