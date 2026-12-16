@@ -3566,8 +3566,7 @@ async function handlePrintInvoice(invoiceData) {
 		if (invoiceData.items && Array.isArray(invoiceData.items)) {
 			await printInvoice(invoiceData);
 		} else {
-			// If it's just an invoice object with name, fetch and print
-			// printInvoiceByName will automatically fetch the print format from the invoice's POS Profile
+			// Fetch the full invoice before printing the compact receipt.
 			await printInvoiceByName(invoiceData.name);
 		}
 	} catch (error) {

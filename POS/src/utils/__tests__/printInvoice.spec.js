@@ -15,8 +15,10 @@ vi.mock("@/stores/posSettings", () => ({
 }))
 vi.mock("@/utils/qzTray", () => ({ printHTML: vi.fn() }))
 
-import { buildReceiptHTML } from "../printInvoice"
+import { buildReceiptHTML, printInvoice, printInvoiceByName, silentPrintInvoice } from "../printInvoice"
 import { translatePrintLabel } from "../printLanguage"
+import { call } from "@/utils/apiWrapper"
+import { printHTML as qzPrintHTML } from "@/utils/qzTray"
 
 describe("local receipt footer", () => {
 	const invoice = {
@@ -169,5 +171,73 @@ describe("local receipt footer", () => {
 		expect(html).not.toContain("-1,593.00")
 		expect(creditNote.grand_total).toBe(-1593)
 		expect(creditNote.items[0].qty).toBe(-1)
+	})
+})
+
+describe("compact invoice printing", () => {
+	it("uses the local 80 mm receipt for browser printing", async () => {
+		const printWindow = {
+			document: { write: vi.fn(), close: vi.fn() },
+			print: vi.fn(),
+			onload: null,
+		}
+		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
+
+		await printInvoice({
+			name: "ACC-SINV-001",
+			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
+			grand_total: 100,
+		})
+
+		expect(open).toHaveBeenCalledWith("", "_blank", "width=350,height=600")
+		expect(printWindow.document.write).toHaveBeenCalledWith(
+			expect.stringContaining("@page { size: 80mm auto; margin: 0; }")
+		)
+		open.mockRestore()
+	})
+
+	it("fetches and prints history invoices with the local 80 mm receipt", async () => {
+		const invoice = {
+			name: "ACC-SINV-002",
+			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
+			grand_total: 100,
+		}
+		const printWindow = {
+			document: { write: vi.fn(), close: vi.fn() },
+			print: vi.fn(),
+			onload: null,
+		}
+		vi.mocked(call).mockReset().mockResolvedValue(invoice)
+		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
+
+		await printInvoiceByName(invoice.name)
+
+		expect(call).toHaveBeenCalledWith("pos_next.api.invoices.get_invoice", {
+			invoice_name: invoice.name,
+		})
+		expect(open).toHaveBeenCalledWith("", "_blank", "width=350,height=600")
+		expect(printWindow.document.write).toHaveBeenCalledWith(
+			expect.stringContaining("@page { size: 80mm auto; margin: 0; }")
+		)
+		open.mockRestore()
+	})
+
+	it("uses the local 80 mm receipt for silent printing", async () => {
+		const invoice = {
+			name: "ACC-SINV-002",
+			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
+			grand_total: 100,
+		}
+		vi.mocked(call).mockReset().mockResolvedValue(invoice)
+		vi.mocked(qzPrintHTML).mockReset().mockResolvedValue(undefined)
+
+		await silentPrintInvoice(invoice.name)
+
+		expect(call).toHaveBeenCalledWith("pos_next.api.invoices.get_invoice", {
+			invoice_name: invoice.name,
+		})
+		expect(qzPrintHTML).toHaveBeenCalledWith(
+			expect.stringContaining("@page { size: 80mm auto; margin: 0; }")
+		)
 	})
 })
