@@ -15,9 +15,16 @@ vi.mock("@/stores/posSettings", () => ({
 }))
 vi.mock("@/utils/qzTray", () => ({ printHTML: vi.fn() }))
 
-import { buildReceiptHTML, printInvoice, printInvoiceByName, silentPrintInvoice } from "../printInvoice"
+import {
+	buildReceiptHTML,
+	printInvoice,
+	printInvoiceByName,
+	printInvoiceForPOS,
+	silentPrintInvoice,
+} from "../printInvoice"
 import { translatePrintLabel } from "../printLanguage"
 import { call } from "@/utils/apiWrapper"
+import { offlineWorker } from "@/utils/offline/workerClient"
 import { printHTML as qzPrintHTML } from "@/utils/qzTray"
 
 describe("local receipt footer", () => {
@@ -174,76 +181,110 @@ describe("local receipt footer", () => {
 	})
 })
 
-describe("compact invoice printing", () => {
-	it("uses the local 80 mm receipt for browser printing", async () => {
+describe("invoice printing", () => {
+	it("uses the shared Frappe receipt format for browser printing", async () => {
 		const printWindow = {
 			document: { write: vi.fn(), close: vi.fn() },
 			print: vi.fn(),
 			onload: null,
 		}
 		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<style>.receipt { width: 80mm; max-width: 80mm; }</style><div>Complete server receipt</div>",
+			style: "@page { size: 80mm auto; margin: 0; } body { width: 80mm; }",
+		})
 
-		await printInvoice({
+		vi.mocked(qzPrintHTML).mockReset()
+		await printInvoiceForPOS({
 			name: "ACC-SINV-001",
 			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
 			grand_total: 100,
 		})
 
-		expect(open).toHaveBeenCalledWith("", "_blank", "width=350,height=600")
-		expect(printWindow.document.write).toHaveBeenCalledWith(
-			expect.stringContaining("@page { size: 80mm auto; margin: 0; }")
+		expect(call).toHaveBeenCalledWith(
+			"frappe.www.printview.get_html_and_style",
+			expect.objectContaining({
+				doc: "Sales Invoice",
+				name: "ACC-SINV-001",
+				print_format: "POS Next Receipt",
+				no_letterhead: 1,
+			})
 		)
+		expect(open).toHaveBeenCalledWith("", "_blank", "width=350,height=600")
+		expect(qzPrintHTML).not.toHaveBeenCalled()
+		const printedHTML = printWindow.document.write.mock.calls[0][0]
+		expect(printedHTML).not.toContain("80mm")
+		expect(printedHTML).not.toMatch(/@page[^}]*size\s*:/i)
+		expect(printedHTML).toContain("width: 100%")
+		expect(printedHTML).toContain("Complete server receipt")
 		open.mockRestore()
 	})
 
-	it("fetches and prints history invoices with the local 80 mm receipt", async () => {
-		const invoice = {
-			name: "ACC-SINV-002",
-			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
-			grand_total: 100,
-		}
+	it("uses QZ Tray only when automatic silent printing is requested", async () => {
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<div>Automatic receipt</div>",
+			style: "",
+		})
+		vi.mocked(qzPrintHTML).mockReset().mockResolvedValue(undefined)
+
+		await printInvoiceForPOS({ name: "ACC-SINV-AUTO" }, { silent: true })
+
+		expect(qzPrintHTML).toHaveBeenCalledWith(expect.stringContaining("Automatic receipt"))
+	})
+
+	it("prints history invoices using the shared Frappe receipt format", async () => {
 		const printWindow = {
 			document: { write: vi.fn(), close: vi.fn() },
 			print: vi.fn(),
 			onload: null,
 		}
-		vi.mocked(call).mockReset().mockResolvedValue(invoice)
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<div>History receipt</div>",
+			style: "@page { size: 80mm auto; margin: 0; }",
+		})
 		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
 
-		await printInvoiceByName(invoice.name)
+		await printInvoiceByName("ACC-SINV-002")
 
-		expect(call).toHaveBeenCalledWith("pos_next.api.invoices.get_invoice", {
-			invoice_name: invoice.name,
-		})
-		expect(open).toHaveBeenCalledWith("", "_blank", "width=350,height=600")
-		expect(printWindow.document.write).toHaveBeenCalledWith(
-			expect.stringContaining("@page { size: 80mm auto; margin: 0; }")
+		expect(call).toHaveBeenCalledWith(
+			"frappe.www.printview.get_html_and_style",
+			expect.objectContaining({
+				doc: "Sales Invoice",
+				name: "ACC-SINV-002",
+				print_format: "POS Next Receipt",
+			})
 		)
+		expect(open).toHaveBeenCalledWith("", "_blank", "width=350,height=600")
+		const printedHTML = printWindow.document.write.mock.calls[0][0]
+		expect(printedHTML).not.toContain("80mm")
+		expect(printedHTML).toContain("History receipt")
 		open.mockRestore()
 	})
 
-	it("uses the local 80 mm receipt for silent printing", async () => {
-		const invoice = {
-			name: "ACC-SINV-002",
-			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
-			grand_total: 100,
-		}
-		vi.mocked(call).mockReset().mockResolvedValue(invoice)
+	it("uses the shared Frappe receipt format for silent printing", async () => {
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<div>Silent server receipt</div>",
+			style: "@page { size: 80mm auto; margin: 0; }",
+		})
 		vi.mocked(qzPrintHTML).mockReset().mockResolvedValue(undefined)
 
-		await silentPrintInvoice(invoice.name)
+		await silentPrintInvoice("ACC-SINV-002")
 
-		expect(call).toHaveBeenCalledWith("pos_next.api.invoices.get_invoice", {
-			invoice_name: invoice.name,
-		})
-		expect(qzPrintHTML).toHaveBeenCalledWith(
-			expect.stringContaining("@page { size: 80mm auto; margin: 0; }"),
-			undefined,
-			{ width: 80 }
+		expect(call).toHaveBeenCalledWith(
+			"frappe.www.printview.get_html_and_style",
+			expect.objectContaining({
+				doc: "Sales Invoice",
+				name: "ACC-SINV-002",
+				print_format: "POS Next Receipt",
+			})
 		)
+		expect(qzPrintHTML).toHaveBeenCalledWith(
+			expect.stringContaining("Silent server receipt")
+		)
+		expect(qzPrintHTML.mock.calls[0][0]).not.toContain("80mm")
 	})
 
-	it("applies the selected 58 mm width to browser and silent printing", async () => {
+	it("leaves the paper size to the browser or printer configuration", async () => {
 		const invoice = {
 			name: "ACC-SINV-003",
 			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
@@ -255,19 +296,48 @@ describe("compact invoice printing", () => {
 			onload: null,
 		}
 		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
-		await printInvoice(invoice, 58)
-		expect(printWindow.document.write).toHaveBeenCalledWith(
-			expect.stringContaining("@page { size: 58mm auto; margin: 0; }")
-		)
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<div>58 mm browser</div>",
+			style: "@page { size: 80mm auto; margin: 0; } body { width: 80mm; }",
+		})
+		await printInvoice(invoice)
+		const browserHTML = printWindow.document.write.mock.calls[0][0]
+		expect(browserHTML).not.toContain("80mm")
+		expect(browserHTML).not.toMatch(/@page[^}]*size\s*:/i)
+		expect(browserHTML).toContain("body { width: 100%; }")
 		open.mockRestore()
 
-		vi.mocked(call).mockReset().mockResolvedValue(invoice)
+		vi.mocked(call).mockReset().mockResolvedValue({
+			html: "<div>58 mm silent</div>",
+			style: "@page { size: 80mm auto; margin: 0; }",
+		})
 		vi.mocked(qzPrintHTML).mockReset().mockResolvedValue(undefined)
-		await silentPrintInvoice(invoice.name, 58)
-		expect(qzPrintHTML).toHaveBeenCalledWith(
-			expect.stringContaining("@page { size: 58mm auto; margin: 0; }"),
-			undefined,
-			{ width: 58 }
-		)
+		await silentPrintInvoice(invoice.name)
+		expect(qzPrintHTML).toHaveBeenCalledWith(expect.any(String))
+		expect(qzPrintHTML.mock.calls[0][0]).not.toContain("80mm")
+	})
+
+	it("keeps the local compact template for offline receipts", async () => {
+		const printWindow = {
+			document: { write: vi.fn(), close: vi.fn() },
+			print: vi.fn(),
+			onload: null,
+		}
+		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
+		vi.mocked(call).mockReset()
+		vi.mocked(offlineWorker.markOfflineInvoicePrinted).mockResolvedValue(undefined)
+
+		await printInvoice({
+			name: "OFFLINE-001",
+			company: "Offline Company",
+			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
+			grand_total: 100,
+		})
+
+		expect(call).not.toHaveBeenCalled()
+		const printedHTML = printWindow.document.write.mock.calls[0][0]
+		expect(printedHTML).not.toContain("80mm")
+		expect(printedHTML).toContain("width: 100%")
+		open.mockRestore()
 	})
 })

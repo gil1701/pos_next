@@ -764,25 +764,17 @@
 													)
 												"
 											/>
-							<CheckboxField
-								v-model="settings.silent_print"
-								:label="__('Silent Print')"
-								:description="
-									__(
-										'Send receipts directly to a thermal printer via QZ Tray (no browser dialog)'
-									)
-								"
-							/>
-							<div class="ps-6">
-								<SelectField
-									v-model="settings.receipt_paper_width"
-									:label="__('Receipt Paper Width')"
-									:options="receiptPaperWidthOptions"
-									:description="__('Select the paper width used for all compact invoice receipts.')"
-								/>
-							</div>
+											<CheckboxField
+												v-model="settings.silent_print"
+												:label="__('Silent Print')"
+												:description="
+													__(
+														'Send automatically printed receipts directly to a thermal printer via QZ Tray (no browser dialog)'
+													)
+												"
+											/>
 
-							<!-- QZ Tray Printer Settings (shown when silent print is enabled) -->
+											<!-- QZ Tray Printer Settings (shown when silent print is enabled) -->
 											<div
 												v-if="settings.silent_print"
 												class="ps-6 flex flex-col gap-3 border-s-2 border-teal-200"
@@ -1258,7 +1250,6 @@ const settings = ref({
 	allow_partial_payment: 0,
 	silent_print: 0,
 	print_multiple_sales_persons: 0,
-	receipt_paper_width: "80",
 	allow_negative_stock: 0,
 	tax_inclusive: 0,
 	cart_lifo: 0,
@@ -1301,11 +1292,6 @@ const warehouseOptions = computed(() => {
 		value: w.name,
 	}));
 });
-
-const receiptPaperWidthOptions = [
-	{ label: __("58 mm"), value: "58" },
-	{ label: __("80 mm"), value: "80" },
-];
 
 // Dynamic classes using configuration helpers (DRY principle)
 const stockSectionClasses = computed(() => getSectionHeaderClasses("purple"));
@@ -1363,8 +1349,6 @@ const settingsResource = createResource({
 	onSuccess(data) {
 		if (data) {
 			Object.assign(settings.value, data);
-			settings.value.receipt_paper_width =
-				Number(data.receipt_paper_width) === 58 ? "58" : "80";
 			settings.value.pos_profile = props.posProfile;
 			originalSettings.value = clonePosSettings(settings.value);
 			// Store original value
