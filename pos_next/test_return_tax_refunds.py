@@ -53,6 +53,43 @@ class TestReturnTaxRefunds(unittest.TestCase):
 		self.assertTrue(can_refund_itbis("2026-12-31", "2026-12-01"))
 		self.assertFalse(can_refund_itbis("2027-01-01", "2026-12-01"))
 
+	def test_itbis_decision_rejects_a_return_date_before_the_original(self):
+		with self.assertRaisesRegex(ValueError, "posterior"):
+			can_refund_itbis("2026-11-30", "2026-12-01")
+
+	def test_itbis_decision_rejects_missing_dates(self):
+		with self.assertRaisesRegex(ValueError, "fecha"):
+			can_refund_itbis(None, "2026-12-01")
+
+	def test_late_return_uses_original_ecf_issue_date_and_return_posting_date(self):
+		original = FakeInvoice(
+			name="INV-1",
+			posting_date="2026-12-01",
+			taxes=[{"account_head": "ITBIS - IE", "tax_amount": 243}],
+			items=[],
+		)
+		return_invoice = FakeInvoice(
+			is_return=1,
+			return_against="INV-1",
+			company="Company DR",
+			posting_date="2027-01-20",
+			items=[],
+			taxes=[],
+		)
+		fake_frappe = SimpleNamespace(
+			db=SimpleNamespace(
+				get_value=Mock(return_value="Dominican Republic"),
+				exists=Mock(return_value=True),
+			),
+			get_cached_doc=Mock(return_value=original),
+			get_all=Mock(return_value=[_dict(issue_date="2026-12-20")]),
+		)
+
+		with patch.object(return_tax, "frappe", fake_frappe):
+			changed = apply_late_return_itbis_exclusion(return_invoice)
+
+		self.assertTrue(changed)
+
 	def test_late_return_removes_itbis_and_keeps_discounted_item_price(self):
 		original = FakeInvoice(
 			posting_date="2026-12-01",
@@ -84,7 +121,7 @@ class TestReturnTaxRefunds(unittest.TestCase):
 			is_return=1,
 			return_against="INV-1",
 			company="Company DR",
-			posting_date="2026-12-31",
+			posting_date="2027-01-01",
 			items=[
 				_dict(
 					{
@@ -106,7 +143,6 @@ class TestReturnTaxRefunds(unittest.TestCase):
 		)
 		with (
 			patch.object(return_tax, "frappe", fake_frappe),
-			patch.object(return_tax, "nowdate", return_value="2027-01-01"),
 		):
 			changed = apply_late_return_itbis_exclusion(return_invoice)
 
