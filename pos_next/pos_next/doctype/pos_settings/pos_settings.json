@@ -61,7 +61,6 @@
   "section_break_printing",
   "allow_print_last_invoice",
   "silent_print",
-  "receipt_paper_width",
   "print_multiple_sales_persons",
   "section_break_delivery",
   "use_delivery_charges",
@@ -460,14 +459,6 @@
    "fieldname": "silent_print",
    "fieldtype": "Check",
    "label": "Enable Silent Print"
-  },
-  {
-   "default": "80",
-   "description": "Paper width used for compact invoice receipts",
-   "fieldname": "receipt_paper_width",
-   "fieldtype": "Select",
-   "label": "Receipt Paper Width (mm)",
-   "options": "58\n80"
   },
   {
    "default": "0",
