@@ -237,7 +237,37 @@ describe("compact invoice printing", () => {
 			invoice_name: invoice.name,
 		})
 		expect(qzPrintHTML).toHaveBeenCalledWith(
-			expect.stringContaining("@page { size: 80mm auto; margin: 0; }")
+			expect.stringContaining("@page { size: 80mm auto; margin: 0; }"),
+			undefined,
+			{ width: 80 }
+		)
+	})
+
+	it("applies the selected 58 mm width to browser and silent printing", async () => {
+		const invoice = {
+			name: "ACC-SINV-003",
+			items: [{ item_name: "Test item", qty: 1, rate: 100 }],
+			grand_total: 100,
+		}
+		const printWindow = {
+			document: { write: vi.fn(), close: vi.fn() },
+			print: vi.fn(),
+			onload: null,
+		}
+		const open = vi.spyOn(window, "open").mockReturnValue(printWindow)
+		await printInvoice(invoice, 58)
+		expect(printWindow.document.write).toHaveBeenCalledWith(
+			expect.stringContaining("@page { size: 58mm auto; margin: 0; }")
+		)
+		open.mockRestore()
+
+		vi.mocked(call).mockReset().mockResolvedValue(invoice)
+		vi.mocked(qzPrintHTML).mockReset().mockResolvedValue(undefined)
+		await silentPrintInvoice(invoice.name, 58)
+		expect(qzPrintHTML).toHaveBeenCalledWith(
+			expect.stringContaining("@page { size: 58mm auto; margin: 0; }"),
+			undefined,
+			{ width: 58 }
 		)
 	})
 })

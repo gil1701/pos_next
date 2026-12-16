@@ -57,6 +57,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		// Printing
 		allow_print_last_invoice: 0,
 		silent_print: 0,
+		receipt_paper_width: "80",
 		print_multiple_sales_persons: 0,
 		// Delivery
 		use_delivery_charges: 0,
@@ -208,6 +209,9 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		Boolean(settings.value.allow_print_last_invoice),
 	)
 	const silentPrint = computed(() => Boolean(settings.value.silent_print))
+	const receiptPaperWidth = computed(() =>
+		Number(settings.value.receipt_paper_width) === 58 ? 58 : 80,
+	)
 
 	// Computed - Delivery
 	const useDeliveryCharges = computed(() =>
@@ -357,6 +361,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 			fetch_coupon: 0,
 			allow_print_last_invoice: 0,
 			silent_print: 0,
+			receipt_paper_width: "80",
 			print_multiple_sales_persons: 0,
 			use_delivery_charges: 0,
 			auto_set_delivery_charges: 0,
@@ -487,6 +492,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		// Computed - Printing
 		allowPrintLastInvoice,
 		silentPrint,
+		receiptPaperWidth,
 
 		// Computed - Delivery
 		useDeliveryCharges,

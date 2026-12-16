@@ -1617,6 +1617,7 @@ onMounted(async () => {
 			allow_write_off_change: __("Write Off Change"),
 			allow_partial_payment: __("Partial Payment"),
 			silent_print: __("Silent Print"),
+			receipt_paper_width: __("Receipt Paper Width"),
 		};
 
 		const changedSettings = Object.keys(changes)
@@ -3555,7 +3556,7 @@ async function handlePrintInvoice(invoiceData) {
 
 		// Silent print path — send directly to thermal printer via QZ Tray
 		if (posSettingsStore.silentPrint) {
-			const result = await printWithSilentFallback(invoiceData);
+			const result = await printWithSilentFallback(invoiceData, posSettingsStore.receiptPaperWidth);
 			if (result.method === "browser") {
 				log.info("Used browser print fallback");
 			}
@@ -3564,10 +3565,10 @@ async function handlePrintInvoice(invoiceData) {
 
 		// Standard browser print path
 		if (invoiceData.items && Array.isArray(invoiceData.items)) {
-			await printInvoice(invoiceData);
+			await printInvoice(invoiceData, posSettingsStore.receiptPaperWidth);
 		} else {
 			// Fetch the full invoice before printing the compact receipt.
-			await printInvoiceByName(invoiceData.name);
+			await printInvoiceByName(invoiceData.name, posSettingsStore.receiptPaperWidth);
 		}
 	} catch (error) {
 		log.error("Error printing invoice:", error);

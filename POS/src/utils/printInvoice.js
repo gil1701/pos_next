@@ -399,8 +399,9 @@ export function buildReceiptHTML(invoiceData) {
 			</div>`;
 }
 
-function buildReceiptDocumentHTML(invoiceData, { includeControls = false } = {}) {
+function buildReceiptDocumentHTML(invoiceData, { includeControls = false, paperWidth = 80 } = {}) {
 	const t = translatePrintLabel;
+	const receiptWidth = Number(paperWidth) === 58 ? 58 : 80;
 	const controls = includeControls
 		? `
 			<div class="no-print" style="text-align: center; margin-top: 20px;">
@@ -418,7 +419,7 @@ function buildReceiptDocumentHTML(invoiceData, { includeControls = false } = {})
 		<head>
 			<meta charset="UTF-8">
 			<title>${t("Invoice - {0}", [invoiceData.name])}</title>
-			<style>${RECEIPT_STYLES}</style>
+			<style>${RECEIPT_STYLES.replaceAll("80mm", `${receiptWidth}mm`)}</style>
 		</head>
 		<body>
 			${buildReceiptHTML(invoiceData)}
@@ -428,7 +429,7 @@ function buildReceiptDocumentHTML(invoiceData, { includeControls = false } = {})
 }
 
 // ============================================================================
-// Browser printing (opens the local 80 mm receipt in a new window)
+// Browser printing (opens the local compact receipt in a new window)
 // ============================================================================
 
 async function hydrateDgiiReceiptData(invoiceData) {
@@ -467,8 +468,8 @@ async function hydrateDgiiReceiptData(invoiceData) {
 	return invoiceData;
 }
 
-/** Print every invoice using the local 80 mm receipt template. */
-export async function printInvoice(invoiceData) {
+/** Print every invoice using the local compact receipt template. */
+export async function printInvoice(invoiceData, paperWidth = 80) {
 	try {
 		if (!invoiceData?.name) throw new Error("Invalid invoice data");
 
@@ -482,15 +483,15 @@ export async function printInvoice(invoiceData) {
 		}
 
 		await hydrateDgiiReceiptData(invoiceData);
-		return printInvoiceCustom(invoiceData);
+		return printInvoiceCustom(invoiceData, paperWidth);
 	} catch (error) {
 		log.error("Compact browser print failed:", error);
 		throw error;
 	}
 }
 
-/** Fetch an invoice by name, then print it using the local 80 mm receipt. */
-export async function printInvoiceByName(invoiceName) {
+/** Fetch an invoice by name, then print it using the local compact receipt. */
+export async function printInvoiceByName(invoiceName, paperWidth = 80) {
 	if (isLocalOnlyInvoiceName(invoiceName)) {
 		const localDoc = await hydrateLocalOnlyInvoice({ name: invoiceName });
 		if (!localDoc.items?.length) {
@@ -500,14 +501,14 @@ export async function printInvoiceByName(invoiceName) {
 				)
 			);
 		}
-		return printInvoice(localDoc);
+		return printInvoice(localDoc, paperWidth);
 	}
 	const invoiceDoc = await call("pos_next.api.invoices.get_invoice", {
 		invoice_name: invoiceName,
 	});
 	if (!invoiceDoc) throw new Error("Invoice not found");
 
-	return printInvoice(invoiceDoc);
+	return printInvoice(invoiceDoc, paperWidth);
 }
 
 // ============================================================================
@@ -537,11 +538,11 @@ export async function silentPrintDoc(doctype, name, printFormat) {
 	return true;
 }
 
-/** Fetch and silently print an invoice using the local 80 mm receipt template. */
-export async function silentPrintInvoice(invoiceName) {
+/** Fetch and silently print an invoice using the local compact receipt template. */
+export async function silentPrintInvoice(invoiceName, paperWidth = 80) {
 	if (isLocalOnlyInvoiceName(invoiceName)) {
 		const doc = await hydrateLocalOnlyInvoice({ name: invoiceName });
-		if (doc.items?.length > 0) return silentPrintInvoiceFromDoc(doc);
+		if (doc.items?.length > 0) return silentPrintInvoiceFromDoc(doc, paperWidth);
 		throw new Error(
 			__(
 				"This offline receipt is no longer in browser storage. Use browser print from the success dialog after checkout."
@@ -552,14 +553,18 @@ export async function silentPrintInvoice(invoiceName) {
 		invoice_name: invoiceName,
 	});
 	if (!invoiceDoc) throw new Error("Invoice not found");
-	return silentPrintInvoiceFromDoc(invoiceDoc);
+	return silentPrintInvoiceFromDoc(invoiceDoc, paperWidth);
 }
 
 /** Silent-print a full invoice dict using the shared compact receipt HTML. */
-export async function silentPrintInvoiceFromDoc(invoiceData) {
+export async function silentPrintInvoiceFromDoc(invoiceData, paperWidth = 80) {
 	await hydrateDgiiReceiptData(invoiceData);
-	const fullHTML = buildReceiptDocumentHTML(invoiceData, { includeControls: false });
-	await qzPrintHTML(fullHTML);
+	const receiptWidth = Number(paperWidth) === 58 ? 58 : 80;
+	const fullHTML = buildReceiptDocumentHTML(invoiceData, {
+		includeControls: false,
+		paperWidth: receiptWidth,
+	});
+	await qzPrintHTML(fullHTML, undefined, { width: receiptWidth });
 	log.info(`Silent print (local receipt) for ${invoiceData?.name}`);
 	flagOfflineInvoicePrinted(invoiceData?.name);
 	return true;
@@ -570,20 +575,20 @@ export async function silentPrintInvoiceFromDoc(invoiceData) {
  * silentPrintInvoice → qzPrintHTML → connect() handles auto-reconnect
  * internally, so no separate connection logic is needed here.
  */
-export async function printWithSilentFallback(invoiceData) {
+export async function printWithSilentFallback(invoiceData, paperWidth = 80) {
 	invoiceData = await hydrateLocalOnlyInvoice(invoiceData);
 	const invoiceName = invoiceData?.name;
 	if (!invoiceName) throw new Error("Invalid invoice data — missing name");
 
 	if (isLocalOnlyInvoiceName(invoiceName) && invoiceData.items?.length > 0) {
 		try {
-			await silentPrintInvoiceFromDoc(invoiceData);
+			await silentPrintInvoiceFromDoc(invoiceData, paperWidth);
 			return { method: "silent", success: true };
 		} catch (err) {
 			log.warn("Silent local receipt failed, falling back to browser:", err?.message || err);
 		}
 		try {
-			printInvoiceCustom(invoiceData);
+			printInvoiceCustom(invoiceData, paperWidth);
 			return { method: "browser", success: true };
 		} catch (err) {
 			log.error("Browser print for local receipt failed:", err);
@@ -592,14 +597,14 @@ export async function printWithSilentFallback(invoiceData) {
 	}
 
 	try {
-		await silentPrintInvoice(invoiceName);
+		await silentPrintInvoice(invoiceName, paperWidth);
 		return { method: "silent", success: true };
 	} catch (err) {
 		log.warn("Silent print failed, falling back to browser:", err?.message || err);
 	}
 
 	try {
-		await printInvoiceByName(invoiceName);
+		await printInvoiceByName(invoiceName, paperWidth);
 		return { method: "browser", success: true };
 	} catch (err) {
 		log.error("Browser print fallback also failed:", err);
@@ -611,15 +616,18 @@ export async function printWithSilentFallback(invoiceData) {
 // Local compact receipt
 // ============================================================================
 
-/** Renders the local 80 mm receipt in a popup window. */
-export function printInvoiceCustom(invoiceData) {
+/** Renders the local compact receipt in a popup window. */
+export function printInvoiceCustom(invoiceData, paperWidth = 80) {
 	const printWindow = window.open("", "_blank", "width=350,height=600");
 	if (!printWindow) {
 		log.error("Cannot open print window — popup blocked.");
 		throw new Error(__("Popup blocked — check your browser settings."));
 	}
 
-	const printContent = buildReceiptDocumentHTML(invoiceData, { includeControls: true });
+	const printContent = buildReceiptDocumentHTML(invoiceData, {
+		includeControls: true,
+		paperWidth,
+	});
 
 	printWindow.document.write(printContent);
 	printWindow.document.close();
