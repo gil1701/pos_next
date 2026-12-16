@@ -17,6 +17,7 @@ ACCEPTED_DGII_STATUSES = {"Aceptado", "Aceptado condicional"}
 MODIFICATION_CODE_AMOUNT = "3 - Corrige los montos del NCF modificado"
 MODIFICATION_CODE_FULL_ANNULMENT = "1 - Anula el NCF modificado (anulación total)"
 DEFAULT_MODIFICATION_REASON = "Devolución de productos POS"
+RFCE_THRESHOLD_DOP = Decimal("250000")
 
 
 def is_pos_ecf_enabled(pos_profile=None, company=None):
@@ -179,8 +180,10 @@ def _get_invoice_ecf_document(invoice_name):
 			"encf",
 			"issue_date",
 			"grand_total",
+			"currency",
 			"dgii_status",
 			"buyer_rnc",
+			"buyer_foreign_id",
 			"buyer_name",
 			"company",
 		],
@@ -188,6 +191,25 @@ def _get_invoice_ecf_document(invoice_name):
 		limit_page_length=1,
 	)
 	return rows[0] if rows else None
+
+
+def _credit_note_requires_buyer_identity(original, original_ecf):
+	"""Apply the type-32 buyer-identification exception using its DOP total."""
+	if str(original_ecf.get("ecf_type") or "") != "32":
+		return True
+
+	currency = cstr(original_ecf.get("currency") or original.get("currency") or "DOP").strip().upper()
+	if currency == "DOP":
+		total = original_ecf.get("grand_total")
+	else:
+		total = original.get("base_grand_total")
+		if total in (None, ""):
+			return True
+
+	try:
+		return Decimal(str(total)) >= RFCE_THRESHOLD_DOP
+	except (InvalidOperation, TypeError, ValueError):
+		return True
 
 
 def prepare_sales_invoice_credit_note(doc, method=None):
@@ -265,12 +287,23 @@ def validate_sales_invoice_credit_note(doc, method=None):
 	if CREDIT_NOTE_ECF_TYPE not in _available_sequences(doc.company, (CREDIT_NOTE_ECF_TYPE,)):
 		frappe.throw(_("No active DGII sequence is available for electronic credit notes (e-CF 34)."))
 
+	if not _credit_note_requires_buyer_identity(original, original_ecf):
+		return
+
 	buyer_tax_id = normalize_tax_id(
-		original.get("tax_id") or frappe.db.get_value("Customer", original.customer, "tax_id")
+		original_ecf.get("buyer_rnc")
+		or original.get("tax_id")
+		or frappe.db.get_value("Customer", original.customer, "tax_id")
 	)
-	if len(buyer_tax_id) not in {9, 11}:
+	buyer_foreign_id = cstr(original_ecf.get("buyer_foreign_id") or "").strip()
+	buyer_name = cstr(
+		original_ecf.get("buyer_name")
+		or original.get("customer_name")
+		or frappe.db.get_value("Customer", original.customer, "customer_name")
+	).strip()
+	if (len(buyer_tax_id) not in {9, 11} and not buyer_foreign_id) or not buyer_name:
 		frappe.throw(
-			_("An RNC/Cédula with 9 or 11 digits is required on the original customer to issue e-CF 34.")
+			_("The original e-CF must contain a buyer RNC/Cédula or foreign identifier, and a buyer name, to issue e-CF 34.")
 		)
 
 
@@ -331,6 +364,9 @@ def prepare_ecf_credit_note_document(doc, method=None):
 	doc.modified_ecf_encf = original_ecf.encf
 	doc.modified_ecf_issue_date = original_ecf.issue_date
 	doc.modified_ecf_total = abs(flt(original_ecf.grand_total))
+	doc.buyer_rnc = original_ecf.get("buyer_rnc")
+	doc.buyer_foreign_id = original_ecf.get("buyer_foreign_id")
+	doc.buyer_name = original_ecf.get("buyer_name")
 	return_total = abs(Decimal(str(return_invoice.get("grand_total") or 0))).quantize(
 		Decimal("0.01"), rounding=ROUND_HALF_UP
 	)

@@ -160,6 +160,95 @@ class TestEcfCreditNotes(unittest.TestCase):
 			with self.assertRaises(ValueError):
 				credit_notes.validate_sales_invoice_credit_note(return_invoice)
 
+	def test_low_value_type_32_credit_note_does_not_require_buyer_identity(self):
+		for ecf_type, original_total, currency, base_total, expected_error in (
+			("32", "249999.99", "DOP", None, False),
+			("32", "250000.00", "DOP", None, True),
+			("32", "4000.00", "USD", "249999.99", False),
+			("32", "4000.00", "USD", "250000.00", True),
+			("31", "100.00", "DOP", None, True),
+		):
+			with self.subTest(ecf_type=ecf_type, original_total=original_total, currency=currency):
+				return_invoice = frappe._dict(
+					doctype="Sales Invoice",
+					is_return=1,
+					return_against="INV-001",
+					dgii_ecf_type="34",
+					company="Company A",
+					customer="Customer A",
+				)
+				original_invoice = frappe._dict(
+					name="INV-001",
+					docstatus=1,
+					company="Company A",
+					customer="Customer A",
+					tax_id="",
+					customer_name="",
+					base_grand_total=base_total,
+				)
+				original_ecf = frappe._dict(
+					ecf_type=ecf_type,
+					dgii_status="Aceptado",
+					grand_total=original_total,
+					currency=currency,
+					buyer_rnc="",
+					buyer_name="",
+				)
+				fake_frappe = make_fake_frappe()
+				fake_frappe.get_cached_doc.return_value = original_invoice
+				fake_frappe.db.exists.return_value = True
+				fake_frappe.db.get_value.return_value = ""
+
+				with (
+					patch.object(credit_notes, "frappe", fake_frappe),
+					patch.object(credit_notes, "_ecf_app_available", return_value=True),
+					patch.object(credit_notes, "_get_invoice_ecf_document", return_value=original_ecf),
+					patch.object(credit_notes, "_available_sequences", return_value={"34"}),
+				):
+					if expected_error:
+						with self.assertRaisesRegex(ValueError, "RNC/Cédula or foreign identifier"):
+							credit_notes.validate_sales_invoice_credit_note(return_invoice)
+					else:
+						credit_notes.validate_sales_invoice_credit_note(return_invoice)
+
+	def test_high_value_type_32_credit_note_accepts_the_original_foreign_buyer_id(self):
+		return_invoice = frappe._dict(
+			doctype="Sales Invoice",
+			is_return=1,
+			return_against="INV-001",
+			dgii_ecf_type="34",
+			company="Company A",
+			customer="Customer A",
+		)
+		original_invoice = frappe._dict(
+			name="INV-001",
+			docstatus=1,
+			company="Company A",
+			customer="Customer A",
+			currency="DOP",
+			customer_name="Comprador extranjero",
+		)
+		original_ecf = frappe._dict(
+			ecf_type="32",
+			dgii_status="Aceptado",
+			grand_total=250000,
+			currency="DOP",
+			buyer_rnc="",
+			buyer_foreign_id="PASSPORT-123",
+			buyer_name="Comprador extranjero",
+		)
+		fake_frappe = make_fake_frappe()
+		fake_frappe.get_cached_doc.return_value = original_invoice
+		fake_frappe.db.exists.return_value = True
+
+		with (
+			patch.object(credit_notes, "frappe", fake_frappe),
+			patch.object(credit_notes, "_ecf_app_available", return_value=True),
+			patch.object(credit_notes, "_get_invoice_ecf_document", return_value=original_ecf),
+			patch.object(credit_notes, "_available_sequences", return_value={"34"}),
+		):
+			credit_notes.validate_sales_invoice_credit_note(return_invoice)
+
 	def test_before_submit_recovers_missing_type_for_return_linked_to_ecf(self):
 		return_invoice = frappe._dict(
 			doctype="Sales Invoice",
@@ -205,9 +294,12 @@ class TestEcfCreditNotes(unittest.TestCase):
 		)
 		original_ecf = frappe._dict(
 			name="ECF-001",
-			encf="E310000000001",
+			encf="E320000000001",
 			issue_date="2026-12-01",
 			grand_total=1180,
+			buyer_rnc="",
+			buyer_foreign_id="PASSPORT-123",
+			buyer_name="Cliente original",
 		)
 		fake_frappe = make_fake_frappe()
 		fake_frappe.get_cached_doc.return_value = return_invoice
@@ -219,9 +311,12 @@ class TestEcfCreditNotes(unittest.TestCase):
 			credit_notes.prepare_ecf_credit_note_document(document)
 
 		self.assertEqual(document.modified_ecf_document, "ECF-001")
-		self.assertEqual(document.modified_ecf_encf, "E310000000001")
+		self.assertEqual(document.modified_ecf_encf, "E320000000001")
 		self.assertEqual(document.modified_ecf_issue_date, "2026-12-01")
 		self.assertEqual(document.modified_ecf_total, 1180)
+		self.assertEqual(document.buyer_rnc, "")
+		self.assertEqual(document.buyer_foreign_id, "PASSPORT-123")
+		self.assertEqual(document.buyer_name, "Cliente original")
 		self.assertEqual(document.modification_code, credit_notes.MODIFICATION_CODE_AMOUNT)
 		self.assertEqual(document.modification_reason, "Productos devueltos por el cliente")
 

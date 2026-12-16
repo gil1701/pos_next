@@ -4,10 +4,9 @@ import json
 from collections import defaultdict
 
 import frappe
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import flt
 
 
-ITBIS_RETURN_DAYS = 30
 DOMINICAN_COUNTRIES = {"Dominican Republic", "República Dominicana"}
 
 
@@ -21,7 +20,30 @@ def is_itbis_tax_row(tax):
 
 def can_refund_itbis(return_date, original_date):
 	"""ITBIS may be reversed through the 30th calendar day after the sale."""
-	return (getdate(return_date) - getdate(original_date)).days <= ITBIS_RETURN_DAYS
+	from dgii_encf.dgii_encf.doctype.ecf_document.credit_note_dates import (
+		can_refund_itbis as _can_refund_itbis,
+	)
+
+	return _can_refund_itbis(return_date, original_date)
+
+
+def _original_ecf_issue_date(original):
+	"""Use the original e-CF's issue date when available, matching its XML reference."""
+	if not original.get("name"):
+		return original.get("posting_date")
+
+	db_exists = getattr(frappe.db, "exists", None)
+	if not callable(db_exists) or not db_exists("DocType", "ECF Document"):
+		return original.get("posting_date")
+
+	rows = frappe.get_all(
+		"ECF Document",
+		filters={"sales_invoice": original.name},
+		fields=["issue_date"],
+		order_by="creation desc",
+		limit_page_length=1,
+	)
+	return rows[0].get("issue_date") if rows else original.get("posting_date")
 
 
 def _parse_tax_detail(value):
@@ -153,7 +175,11 @@ def apply_late_return_itbis_exclusion(invoice):
 		return False
 
 	original = frappe.get_cached_doc("Sales Invoice", invoice.return_against)
-	if can_refund_itbis(nowdate(), original.get("posting_date")):
+	try:
+		refund_itbis = can_refund_itbis(invoice.get("posting_date"), _original_ecf_issue_date(original))
+	except ValueError as error:
+		frappe.throw(str(error), frappe.ValidationError)
+	if refund_itbis:
 		return False
 
 	original_taxes = list(original.get("taxes") or [])
