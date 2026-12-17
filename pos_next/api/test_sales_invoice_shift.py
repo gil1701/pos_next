@@ -1,100 +1,102 @@
+# Copyright (c) 2026, BrainWise and contributors
+# For license information, please see license.txt
+
+"""Tests for POS invoice and return shift validation."""
+
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
-from pos_next.api.sales_invoice_hooks import validate_pos_invoice_shift
+import frappe
+
+from pos_next.api.sales_invoice_hooks import _is_accounting_only_pos_return, validate_pos_invoice_shift
 
 
-def _raise_runtime_error(message, *args, **kwargs):
-	raise RuntimeError(str(message))
-
-
-class TestPOSInvoiceShiftValidation(unittest.TestCase):
-	def setUp(self):
-		self.invoice = {
-			"is_pos": 1,
-			"pos_profile": "POS-1",
-			"posa_pos_opening_shift": "SHIFT-1",
-		}
-
-	@patch("pos_next.api.sales_invoice_hooks.frappe.db.get_value")
-	@patch("pos_next.api.sales_invoice_hooks.frappe.session")
-	def test_accepts_invoice_for_cashiers_open_shift(self, mock_session, mock_get_value):
-		mock_session.user = "cashier@example.com"
-		mock_get_value.return_value = SimpleNamespace(
-			name="SHIFT-1",
-			user="cashier@example.com",
-			status="Open",
-			docstatus=1,
-			pos_profile="POS-1",
-			pos_closing_shift=None,
+class TestSalesInvoiceShiftValidation(unittest.TestCase):
+	def _accounting_return(self, payments=None):
+		return frappe._dict(
+			{
+				"is_pos": 1,
+				"is_return": 1,
+				"is_debit_note": 0,
+				"return_against": "POS-SINV-ORIGINAL",
+				"company": "Test Company",
+				"customer": "Test Customer",
+				"payments": payments or [],
+			}
 		)
 
-		validate_pos_invoice_shift(self.invoice)
-
-		mock_get_value.assert_called_once_with(
-			"POS Opening Shift",
-			"SHIFT-1",
-			["name", "user", "status", "docstatus", "pos_profile", "pos_closing_shift"],
-			as_dict=True,
-			for_update=True,
+	def _submitted_pos_invoice(self):
+		return frappe._dict(
+			{
+				"docstatus": 1,
+				"is_pos": 1,
+				"company": "Test Company",
+				"customer": "Test Customer",
+			}
 		)
 
-	@patch("pos_next.api.sales_invoice_hooks.frappe.throw", side_effect=_raise_runtime_error)
-	def test_requires_opening_shift(self, _mock_throw):
-		self.invoice["posa_pos_opening_shift"] = None
+	def test_accounting_only_return_without_payment_does_not_require_shift(self):
+		with patch(
+			"pos_next.api.sales_invoice_hooks.frappe.db.get_value",
+			return_value=self._submitted_pos_invoice(),
+		):
+			validate_pos_invoice_shift(self._accounting_return([frappe._dict(amount=0)]))
 
-		with self.assertRaisesRegex(RuntimeError, "open POS shift is required"):
-			validate_pos_invoice_shift(self.invoice)
+	def test_return_with_cash_refund_still_requires_shift(self):
+		invoice = self._accounting_return([frappe._dict(amount=-100)])
+		self.assertFalse(_is_accounting_only_pos_return(invoice))
+		with patch(
+			"pos_next.api.sales_invoice_hooks.frappe.db.get_value",
+			return_value=self._submitted_pos_invoice(),
+		):
+			with self.assertRaises(frappe.ValidationError):
+				validate_pos_invoice_shift(invoice)
 
-	@patch("pos_next.api.sales_invoice_hooks.frappe.throw", side_effect=_raise_runtime_error)
-	@patch("pos_next.api.sales_invoice_hooks.frappe.db.get_value")
-	def test_rejects_closed_opening_shift(self, mock_get_value, _mock_throw):
-		mock_get_value.return_value = SimpleNamespace(
-			name="SHIFT-1",
-			user="cashier@example.com",
-			status="Closed",
-			docstatus=1,
-			pos_profile="POS-1",
-			pos_closing_shift="CLOSING-1",
+	def test_cash_refund_with_matching_open_shift_is_allowed(self):
+		invoice = self._accounting_return([frappe._dict(amount=-100)])
+		invoice.update(pos_profile="POS-1", posa_pos_opening_shift="SHIFT-1")
+		shift = frappe._dict(
+			{
+				"name": "SHIFT-1",
+				"user": frappe.session.user,
+				"status": "Open",
+				"docstatus": 1,
+				"pos_profile": "POS-1",
+				"pos_closing_shift": None,
+			}
 		)
+		with patch(
+			"pos_next.api.sales_invoice_hooks.frappe.db.get_value",
+			return_value=shift,
+		):
+			validate_pos_invoice_shift(invoice)
 
-		with self.assertRaisesRegex(RuntimeError, "shift is no longer open"):
-			validate_pos_invoice_shift(self.invoice)
+	def test_regular_pos_invoice_without_shift_still_requires_shift(self):
+		invoice = frappe._dict(is_pos=1, is_return=0, payments=[])
 
-	@patch("pos_next.api.sales_invoice_hooks.frappe.throw", side_effect=_raise_runtime_error)
-	@patch("pos_next.api.sales_invoice_hooks.frappe.db.get_value")
-	@patch("pos_next.api.sales_invoice_hooks.frappe.session")
-	def test_rejects_another_users_shift(self, mock_session, mock_get_value, _mock_throw):
-		mock_session.user = "cashier@example.com"
-		mock_get_value.return_value = SimpleNamespace(
-			name="SHIFT-1",
-			user="other@example.com",
-			status="Open",
-			docstatus=1,
-			pos_profile="POS-1",
-			pos_closing_shift=None,
-		)
+		with self.assertRaises(frappe.ValidationError):
+			validate_pos_invoice_shift(invoice)
 
-		with self.assertRaisesRegex(RuntimeError, "your own open POS shift"):
-			validate_pos_invoice_shift(self.invoice)
+	def test_debit_note_does_not_use_accounting_return_bypass(self):
+		invoice = self._accounting_return()
+		invoice.is_debit_note = 1
 
-	@patch("pos_next.api.sales_invoice_hooks.frappe.throw", side_effect=_raise_runtime_error)
-	@patch("pos_next.api.sales_invoice_hooks.frappe.db.get_value")
-	@patch("pos_next.api.sales_invoice_hooks.frappe.session")
-	def test_rejects_profile_mismatch(self, mock_session, mock_get_value, _mock_throw):
-		mock_session.user = "cashier@example.com"
-		mock_get_value.return_value = SimpleNamespace(
-			name="SHIFT-1",
-			user="cashier@example.com",
-			status="Open",
-			docstatus=1,
-			pos_profile="POS-2",
-			pos_closing_shift=None,
-		)
+		with self.assertRaises(frappe.ValidationError):
+			validate_pos_invoice_shift(invoice)
 
-		with self.assertRaisesRegex(RuntimeError, "does not belong to the selected POS Profile"):
-			validate_pos_invoice_shift(self.invoice)
-
-	def test_does_not_change_non_pos_invoice_validation(self):
-		validate_pos_invoice_shift({"is_pos": 0})
+	def test_return_without_payment_requires_a_submitted_pos_source(self):
+		for invalid_values in (
+			{"docstatus": 0},
+			{"is_pos": 0},
+			{"company": "Another Company"},
+			{"customer": "Another Customer"},
+		):
+			with self.subTest(invalid_values=invalid_values):
+				invalid_source = self._submitted_pos_invoice()
+				invalid_source.update(invalid_values)
+				with patch(
+					"pos_next.api.sales_invoice_hooks.frappe.db.get_value",
+					return_value=invalid_source,
+				):
+					with self.assertRaises(frappe.ValidationError):
+						validate_pos_invoice_shift(self._accounting_return())

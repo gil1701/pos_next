@@ -8,7 +8,7 @@ Event handlers for Sales Invoice document events
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 from pos_next.ecf_tax import apply_ecf44_tax_exemption_after_validation
 from pos_next.return_tax import apply_late_return_itbis_exclusion
@@ -37,12 +37,19 @@ def validate_pos_invoice_shift(doc):
 	"""Require every POS invoice to use the current user's active opening shift."""
 	if not cint(doc.get("is_pos")):
 		return
+	if _is_accounting_only_pos_return(doc):
+		return
 
 	pos_profile = doc.get("pos_profile")
 	pos_opening_shift = doc.get("posa_pos_opening_shift")
 	if not pos_profile or not pos_opening_shift:
+		message = _("An open POS shift is required to create invoices.")
+		if cint(doc.get("is_return")) and not cint(doc.get("is_debit_note")):
+			message = _(
+				"An open POS shift is required for a cash refund. An accounting-only credit return must reference a submitted POS invoice and have no payment amounts."
+			)
 		frappe.throw(
-			_("An open POS shift is required to create invoices."),
+			message,
 			title=_("POS Shift Required"),
 		)
 
@@ -69,6 +76,30 @@ def validate_pos_invoice_shift(doc):
 
 	if shift.user != frappe.session.user:
 		frappe.throw(_("You can only invoice using your own open POS shift."))
+
+
+def _is_accounting_only_pos_return(doc):
+	if not cint(doc.get("is_return")) or cint(doc.get("is_debit_note")) or not doc.get("return_against"):
+		return False
+
+	if any(flt(payment.get("amount"), 9) for payment in doc.get("payments") or []):
+		return False
+
+	source = frappe.db.get_value(
+		"Sales Invoice",
+		doc.get("return_against"),
+		["docstatus", "is_pos", "is_return", "is_debit_note", "company", "customer"],
+		as_dict=True,
+	)
+	return bool(
+		source
+		and cint(source.docstatus) == 1
+		and cint(source.is_pos)
+		and not cint(source.is_return)
+		and not cint(source.is_debit_note)
+		and source.company == doc.get("company")
+		and source.customer == doc.get("customer")
+	)
 
 
 def apply_tax_inclusive(doc):

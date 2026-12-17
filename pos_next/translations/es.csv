@@ -121,6 +121,7 @@
 "Amount:","Importe:",""
 "An active POS shift is required","Se requiere un turno de PDV activo",""
 "An open POS shift is required to create invoices.","Se requiere un turno de PDV abierto para crear facturas.",""
+"An open POS shift is required for a cash refund. An accounting-only credit return must reference a submitted POS invoice and have no payment amounts.","Se requiere un turno de PDV abierto para realizar un reembolso. Una devolución contable a crédito debe hacer referencia a una factura de PDV enviada y no tener importes de pago.",""
 "The active POS shift changed. Reload the POS before invoicing.","El turno activo del PDV cambió. Recargue el POS antes de facturar.",""
 "The POS shift is no longer open. Open a shift before invoicing.","El turno del PDV ya no está abierto. Abra un turno antes de facturar.",""
 "POS Opening Shift does not belong to the selected POS Profile.","El turno de apertura no pertenece al perfil de POS seleccionado.",""

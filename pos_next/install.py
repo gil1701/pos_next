@@ -18,6 +18,7 @@ import frappe
 
 from pos_next.permission_sync import sync_permission_matrix
 from pos_next.install_guard import is_legacy_erpnext_pos_settings
+from pos_next.eod_print_format import strip_eod_report_branding
 
 # Configure logger
 logger = logging.getLogger(__name__)
@@ -291,6 +292,8 @@ def sync_print_formats():
 		format_path = print_format_root / print_format / f"{print_format}.json"
 		format_data = json.loads(format_path.read_text(encoding="utf-8"))
 		html = format_data["html"]
+		if print_format == "pos_next_eod_report":
+			html = strip_eod_report_branding(html)
 		if print_format == "pos_next_receipt":
 			receipt_details_path = format_path.with_name("ecf_details.html")
 			receipt_issuer_path = format_path.with_name("ecf_issuer.html")
