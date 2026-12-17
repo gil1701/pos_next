@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReceiptTaxBreakdown } from "../receiptTaxes";
+import { buildReceiptTaxBreakdown, getReceiptItemTaxAmounts } from "../receiptTaxes";
 
 const labels = {
 	"Subtotal:": "Subtotal:",
@@ -25,14 +25,15 @@ describe("receipt tax breakdown", () => {
 			formatCurrency
 		);
 
-		expect(html).toContain("ITBIS (18%):</span><span>$18.00");
-		expect(html).toContain("Selectivo al consumo (18.5%):</span><span>$18.50");
+		expect(html).toContain("ITBIS @ (18%):</span><span>$18.00");
+		expect(html).toContain("Selectivo al consumo @ (18.5%):</span><span>$18.50");
 		expect(html).toContain("Total impuestos:</span><span>$36.50");
+		expect(html).toContain("Subtotal:</span><span>$0.00</span><span>$100.00");
 		expect(html.match(/Subtotal:/g)).toHaveLength(1);
 		expect(html).not.toContain("Impuesto:</span>");
 	});
 
-	it("shows configured tax names but does not invent per-tax amounts when only a combined total exists", () => {
+	it("does not show tax types without line amounts when only a combined total exists", () => {
 		const html = buildReceiptTaxBreakdown(
 			{
 				grand_total: 118,
@@ -43,11 +44,55 @@ describe("receipt tax breakdown", () => {
 			formatCurrency
 		);
 
-		expect(html).toContain("Tipos de impuesto:");
-		expect(html).toContain("ITBIS (18%)");
+		expect(html).not.toContain("Tipos de impuesto:");
+		expect(html).not.toContain("ITBIS @ (18%)");
 		expect(html).toContain("Total impuestos:</span><span>$18.00");
-		expect(html).not.toContain("ITBIS (18%):</span><span>");
+		expect(html).not.toContain("ITBIS @ (18%):</span><span>");
+		expect(html).toContain("Subtotal:</span><span>$0.00</span><span>$100.00");
 		expect(html.match(/Subtotal:/g)).toHaveLength(1);
+	});
+
+	it("prints item tax amounts and groups tax rows by type and rate", () => {
+		const invoice = {
+			grand_total: 1230,
+			total_taxes_and_charges: 230,
+			items: [
+				{ name: "row-1", item_code: "SKU-1", qty: 1, rate: 1000, amount: 1000 },
+				{ name: "row-2", item_code: "SKU-2", qty: 1, rate: 0, amount: 0 },
+			],
+			taxes: [
+				{
+					description: "ITBIS",
+					account_head: "ITBIS - C",
+					rate: 16,
+					tax_amount: 100,
+					item_wise_tax_detail: JSON.stringify({ "SKU-1": [16, 100] }),
+				},
+				{
+					description: "ITBIS",
+					account_head: "ITBIS - C",
+					rate: 16,
+					tax_amount: 50,
+					item_wise_tax_detail: JSON.stringify({ "SKU-1": [16, 50] }),
+				},
+				{
+					description: "ITBIS",
+					account_head: "ITBIS - C",
+					rate: 18,
+					tax_amount: 80,
+					item_wise_tax_detail: JSON.stringify({ "SKU-2": [18, 80] }),
+				},
+			],
+		};
+
+		expect(getReceiptItemTaxAmounts(invoice)).toEqual([150, 80]);
+		const html = buildReceiptTaxBreakdown(invoice, translate, formatCurrency);
+
+		expect(html).toContain("ITBIS @ (16%):</span><span>$150.00");
+		expect(html).toContain("ITBIS @ (18%):</span><span>$80.00");
+		expect(html.match(/ITBIS @ \(16%\):/g)).toHaveLength(1);
+		expect(html).toContain("Subtotal:</span><span>$230.00</span><span>$1000.00");
+		expect(html).toContain('class="total-row total-tax-row"');
 	});
 
 	it("prints credit-note ITBIS and other taxes as positive amounts when the aggregate is zero", () => {
@@ -66,10 +111,10 @@ describe("receipt tax breakdown", () => {
 			formatCurrency
 		);
 
-		expect(html).toContain("ITBIS (18%):</span><span>$243.00");
-		expect(html).toContain("Selectivo al consumo (10%):</span><span>$50.00");
+		expect(html).toContain("ITBIS @ (18%):</span><span>$243.00");
+		expect(html).toContain("Selectivo al consumo @ (10%):</span><span>$50.00");
 		expect(html).toContain("Total impuestos:</span><span>$293.00");
-		expect(html).toContain("Subtotal:</span><span>$1300.00");
+		expect(html).toContain("Subtotal:</span><span>$0.00</span><span>$1300.00");
 	});
 
 	it("escapes configured tax labels and omits the section when no taxes were charged", () => {

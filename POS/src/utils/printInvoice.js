@@ -7,7 +7,7 @@ import { offlineWorker } from "@/utils/offline/workerClient";
 import { printHTML as qzPrintHTML } from "@/utils/qzTray";
 import { usePOSSettingsStore } from "@/stores/posSettings";
 import { buildReceiptItemCodeMarkup } from "@/utils/receiptItems";
-import { buildReceiptTaxBreakdown } from "@/utils/receiptTaxes";
+import { buildReceiptTaxBreakdown, getReceiptItemTaxAmounts } from "@/utils/receiptTaxes";
 import {
 	buildDgiiIssuerSection,
 	buildDgiiReceiptQr,
@@ -176,7 +176,11 @@ const RECEIPT_STYLES = `
 	.item-row { margin-bottom: 10px; font-size: 12px; }
 	.item-name { font-weight: bold; margin-bottom: 3px; }
 	.item-code { font-size: 9px; font-weight: normal; text-align: left; margin-top: 1px; word-break: break-word; }
-	.item-details { display: flex; justify-content: space-between; font-size: 11px; }
+	.item-details { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; align-items: baseline; font-size: 11px; }
+	.item-tax { text-align: right; white-space: nowrap; }
+	.subtotal-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; }
+	.subtotal-row > :last-child { text-align: right; white-space: nowrap; }
+	.total-tax-row { border-top: 2px solid #000; padding-top: 4px; }
 	.item-discount { display: flex; justify-content: space-between; font-size: 10px; margin-top: 2px; }
 	.item-serials { font-size: 9px; margin-top: 3px; padding: 3px 5px; border: 1px dashed #000; border-radius: 2px; }
 	.item-serials-label { font-weight: bold; margin-bottom: 2px; }
@@ -212,12 +216,13 @@ export function buildReceiptHTML(invoiceData) {
 	const items = invoiceData.items || [];
 	const paidAmount = derivePaidAmount(invoiceData);
 	const salesPersonNames = getSalesPersonNames(invoiceData);
+	const itemTaxAmounts = getReceiptItemTaxAmounts(invoiceData);
 	const dgiiIssuerSection = buildDgiiIssuerSection(invoiceData);
 	const dgiiReceiptSection = buildDgiiReceiptSection(invoiceData, t);
 	const dgiiReceiptQr = buildDgiiReceiptQr(invoiceData);
 	const taxBreakdown = buildReceiptTaxBreakdown(invoiceData, t, formatCurrency);
 	const itemsHtml = items
-		.map((item) => {
+		.map((item, itemIndex) => {
 			const discountAmount = Number.parseFloat(item.discount_amount) || 0;
 			const qty = item.quantity || item.qty || 0;
 			const discountTotal = Math.abs(discountAmount) * Math.abs(Number.parseFloat(qty) || 0);
@@ -245,6 +250,7 @@ export function buildReceiptHTML(invoiceData) {
 								<span>${displayQty} × ${formatCurrency(
 									positiveCreditNote ? Math.abs(Number.parseFloat(displayRate) || 0) : displayRate
 								)}</span>
+								<span class="item-tax">${formatCurrency(itemTaxAmounts[itemIndex] || 0)}</span>
 								<span><strong>${formatCurrency(
 									positiveCreditNote ? Math.abs(subtotal) : subtotal
 								)}</strong></span>

@@ -1,30 +1,135 @@
 <!-- POS Next tax breakdown -->
-{%- set tax_rows = namespace(has_amount=false, total=0) -%}
+{%- set tax_rows = namespace(has_amount=false, total=0, groups={}) -%}
 {%- set positive_credit_note = doc.is_return and (doc.dgii_ecf_type|string) == "34" -%}
 {%- for tax in doc.taxes or [] -%}
 {%- if tax.tax_amount -%}
 {%- set tax_rows.has_amount = true -%}
 {%- set tax_rows.total = tax_rows.total + tax.tax_amount -%}
+{%- set label = (tax.description or tax.account_head or "Impuesto")|string|trim -%}
+{%- if label and label[-1] == "@" -%}
+{%- set label = label[:-1]|trim -%}
+{%- endif -%}
+{%- if " @ " in label -%}
+{%- set label = label.split(" @ ", 1)[0]|trim -%}
+{%- endif -%}
+{%- set item_tax_details = json.loads(tax.item_wise_tax_detail or "{}") -%}
+{%- set has_item_tax_details = namespace(value=false) -%}
+{%- if item_tax_details is mapping and item_tax_details -%}
+{%- for item_key, item_detail in item_tax_details.items() -%}
+{%- set has_item_tax_details.value = true -%}
+{%- set item_rate = namespace(value=0) -%}
+{%- set item_amount = namespace(value=0) -%}
+{%- if item_detail is mapping -%}
+{%- set item_rate.value = (item_detail.get("rate") or item_detail.get("tax_rate") or 0)|float -%}
+{%- set item_amount.value = (item_detail.get("tax_amount") or item_detail.get("amount") or item_detail.get("value") or 0)|float -%}
+{%- elif item_detail is sequence and item_detail is not string -%}
+{%- if item_detail|length > 1 -%}
+{%- set item_rate.value = item_detail[0]|float -%}
+{%- set item_amount.value = item_detail[1]|float -%}
+{%- elif item_detail|length -%}
+{%- set item_amount.value = item_detail[0]|float -%}
+{%- endif -%}
+{%- else -%}
+{%- set item_amount.value = item_detail|float -%}
+{%- endif -%}
+{%- if not item_rate.value and tax.account_head -%}
+{%- for receipt_item in doc.items or [] -%}
+{%- if receipt_item.name == item_key or receipt_item.item_code == item_key -%}
+{%- set item_tax_rates = json.loads(receipt_item.item_tax_rate or "{}") -%}
+{%- for item_account, item_tax_rate in item_tax_rates.items() -%}
+{%- if item_account|string|lower == tax.account_head|string|lower -%}
+{%- set item_rate.value = item_tax_rate|float -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{%- if not item_rate.value and tax.charge_type != "Actual" -%}
+{%- set item_rate.value = tax.rate|float if tax.rate else 0 -%}
+{%- endif -%}
+{%- set rate_key = (item_rate.value|int|string) if item_rate.value == (item_rate.value|int) else (item_rate.value|string) -%}
+{%- set suffix = " @ (" ~ rate_key ~ "%)" if rate_key and "%" not in label else "" -%}
+{%- set group_key = label|string|lower ~ "|" ~ rate_key -%}
+{%- if group_key in tax_rows.groups -%}
+{%- set current_group = tax_rows.groups[group_key] -%}
+{%- set _ = tax_rows.groups.update({group_key: {"label": current_group.label, "amount": current_group.amount + item_amount.value}}) -%}
+{%- else -%}
+{%- set _ = tax_rows.groups.update({group_key: {"label": label ~ suffix, "amount": item_amount.value}}) -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{%- if not has_item_tax_details.value -%}
+{%- set item_rate_weights = namespace(total=0, groups={}) -%}
+{%- if tax.account_head -%}
+{%- for receipt_item in doc.items or [] -%}
+{%- set item_tax_rates = json.loads(receipt_item.item_tax_rate or "{}") -%}
+{%- set item_rate = namespace(value=0) -%}
+{%- for item_account, item_tax_rate in item_tax_rates.items() -%}
+{%- if item_account|string|lower == tax.account_head|string|lower -%}
+{%- set item_rate.value = item_tax_rate|float -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if item_rate.value -%}
+{%- set item_base = receipt_item.amount|default(0)|abs -%}
+{%- if not item_base -%}
+{%- set item_base = (receipt_item.qty|default(0)|abs) * (receipt_item.rate or receipt_item.price_list_rate or 0)|abs -%}
+{%- endif -%}
+{%- set item_weight = item_base * item_rate.value|abs -%}
+{%- if item_weight -%}
+{%- set rate_key = (item_rate.value|int|string) if item_rate.value == (item_rate.value|int) else (item_rate.value|string) -%}
+{%- set item_rate_weights.total = item_rate_weights.total + item_weight -%}
+{%- if rate_key in item_rate_weights.groups -%}
+{%- set _ = item_rate_weights.groups.update({rate_key: item_rate_weights.groups[rate_key] + item_weight}) -%}
+{%- else -%}
+{%- set _ = item_rate_weights.groups.update({rate_key: item_weight}) -%}
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{%- if item_rate_weights.total -%}
+{%- for rate_key, item_weight in item_rate_weights.groups.items() -%}
+{%- set rate_number = rate_key|float -%}
+{%- set suffix = " @ (" ~ rate_key ~ "%)" if rate_number and "%" not in label else "" -%}
+{%- set group_key = label|string|lower ~ "|" ~ rate_key -%}
+{%- set item_tax_amount = tax.tax_amount * item_weight / item_rate_weights.total -%}
+{%- if group_key in tax_rows.groups -%}
+{%- set current_group = tax_rows.groups[group_key] -%}
+{%- set _ = tax_rows.groups.update({group_key: {"label": current_group.label, "amount": current_group.amount + item_tax_amount}}) -%}
+{%- else -%}
+{%- set _ = tax_rows.groups.update({group_key: {"label": label ~ suffix, "amount": item_tax_amount}}) -%}
+{%- endif -%}
+{%- endfor -%}
+{%- else -%}
+{%- set rate_number = tax.rate|float if tax.rate and tax.charge_type != "Actual" else 0 -%}
+{%- set rate_key = (rate_number|int|string) if rate_number == (rate_number|int) else (rate_number|string) -%}
+{%- set suffix = " @ (" ~ rate_key ~ "%)" if rate_key and "%" not in label else "" -%}
+{%- set group_key = label|string|lower ~ "|" ~ rate_key -%}
+{%- if group_key in tax_rows.groups -%}
+{%- set current_group = tax_rows.groups[group_key] -%}
+{%- set _ = tax_rows.groups.update({group_key: {"label": current_group.label, "amount": current_group.amount + tax.tax_amount}}) -%}
+{%- else -%}
+{%- set _ = tax_rows.groups.update({group_key: {"label": label ~ suffix, "amount": tax.tax_amount}}) -%}
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
 {%- endif -%}
 {%- endfor -%}
 {%- set total_taxes = doc.total_taxes_and_charges or tax_rows.total -%}
 {%- if total_taxes or tax_rows.has_amount -%}
-{%- for tax in doc.taxes or [] -%}
-{%- if tax.tax_amount -%}
-<div class="row" style="font-size: 11px;">
-	<span>{{ (tax.description or tax.account_head or "Impuesto")|e }}{{ " (" ~ tax.rate ~ "%)" if tax.rate and tax.charge_type != "Actual" else "" }}:</span>
-	<span>{{ currency_symbol }} {{ "{:,.2f}".format(tax.tax_amount|abs if positive_credit_note else tax.tax_amount) }}</span>
+<div class="row subtotal-row" style="font-size: 11px; font-weight: bold; display: table; table-layout: fixed; width: 100%;">
+	<span>Subtotal:</span>
+	<span>{{ currency_symbol }} {{ "{:,.2f}".format(_pos_next_item_tax_total.amount|abs if positive_credit_note else _pos_next_item_tax_total.amount) }}</span>
+	<span>{{ currency_symbol }} {{ "{:,.2f}".format((doc.grand_total - total_taxes)|abs if positive_credit_note else (doc.grand_total - total_taxes)) }}</span>
 </div>
-{%- endif -%}
+{%- for group in tax_rows.groups.values() -%}
+<div class="row" style="font-size: 11px;">
+	<span>{{ group.label|e }}:</span>
+	<span>{{ currency_symbol }} {{ "{:,.2f}".format(group.amount|abs if positive_credit_note else group.amount) }}</span>
+</div>
 {%- endfor -%}
-{%- if doc.taxes and not tax_rows.has_amount -%}
-<div class="row" style="font-size: 11px;">
-	<span>Tipos de impuesto:</span>
-	<span>{%- for tax in doc.taxes -%}{{ (tax.description or tax.account_head or "Impuesto")|e }}{{ " (" ~ tax.rate ~ "%)" if tax.rate and tax.charge_type != "Actual" else "" }}{%- if not loop.last -%}, {% endif %}{%- endfor -%}</span>
-</div>
-{%- endif -%}
 {%- set display_total_taxes = total_taxes|abs if positive_credit_note else total_taxes -%}
-<div class="row" style="font-size: 11px; font-weight: bold;">
+<div class="row total-tax-row" style="font-size: 11px; font-weight: bold; border-top: 2px solid #000; padding-top: 4px;">
 	<span>Total impuestos:</span>
 	<span>{{ currency_symbol }} {{ "{:,.2f}".format(display_total_taxes) }}</span>
 </div>

@@ -104,6 +104,42 @@ describe("local receipt footer", () => {
 		expect(html).not.toContain("1,500.00")
 	})
 
+	it("prints each item's tax between its rate and line total", () => {
+		const html = buildReceiptHTML({
+			...invoice,
+			items: [
+				{
+					name: "row-1",
+					item_code: "SKU-1",
+					item_name: "Taxed item",
+					qty: 1,
+					rate: 1000,
+					amount: 1000,
+				},
+			],
+			taxes: [
+				{
+					description: "ITBIS",
+					account_head: "ITBIS - C",
+					rate: 16,
+					tax_amount: 160,
+					item_wise_tax_detail: JSON.stringify({ "SKU-1": [16, 160] }),
+				},
+			],
+			total_taxes_and_charges: 160,
+			grand_total: 1160,
+		})
+
+		const ratePosition = html.indexOf("1 × 1,000.00")
+		const itemTaxPosition = html.indexOf('class="item-tax">160.00')
+		const lineTotalPosition = html.indexOf("<strong>1,000.00</strong>")
+		expect(ratePosition).toBeGreaterThanOrEqual(0)
+		expect(ratePosition).toBeLessThan(itemTaxPosition)
+		expect(itemTaxPosition).toBeLessThan(lineTotalPosition)
+		expect(html).toContain("Subtotal:</span><span>160.00</span><span>1,000.00</span>")
+		expect(html).toContain("ITBIS @ (16%):")
+	})
+
 	it("prints the total discount across all units", () => {
 		const html = buildReceiptHTML({
 			...invoice,
@@ -163,7 +199,7 @@ describe("local receipt footer", () => {
 
 		expect(html).toContain("1 × 1,350.00")
 		expect(html).toContain("1,350.00</strong>")
-		expect(html).toContain("ITBIS (18%):</span><span>243.00")
+		expect(html).toContain("ITBIS @ (18%):</span><span>243.00")
 		expect(html).toContain("1,593.00")
 		expect(html).not.toContain("-1,350.00")
 		expect(html).not.toContain("-1,593.00")

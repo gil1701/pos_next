@@ -297,6 +297,7 @@ def sync_print_formats():
 			receipt_qr_path = format_path.with_name("ecf_qr.html")
 			receipt_taxes_path = format_path.with_name("tax_breakdown.html")
 			receipt_item_code_path = format_path.with_name("item_code.html")
+			receipt_item_taxes_path = format_path.with_name("item_taxes.html")
 			html = _inject_receipt_ecf_details(
 				html,
 				receipt_details_path.read_text(encoding="utf-8"),
@@ -304,6 +305,7 @@ def sync_print_formats():
 				receipt_issuer_path.read_text(encoding="utf-8"),
 				receipt_taxes_path.read_text(encoding="utf-8"),
 				receipt_item_code_path.read_text(encoding="utf-8"),
+				receipt_item_taxes_path.read_text(encoding="utf-8"),
 			)
 		frappe.db.set_value(
 			"Print Format",
@@ -321,8 +323,9 @@ def _inject_receipt_ecf_details(
 	receipt_issuer=None,
 	receipt_taxes=None,
 	receipt_item_code=None,
+	receipt_item_taxes=None,
 ):
-	"""Inject conditional e-CF details, tax breakdown, item codes and QR into the receipt."""
+	"""Inject conditional e-CF details, item taxes, tax breakdown, item codes and QR."""
 	html = html.replace(
 		'<div style="font-size: 8px; color: #888;">Desarrollado por POS Next</div>',
 		"",
@@ -330,6 +333,25 @@ def _inject_receipt_ecf_details(
 	credit_note_flag = "_pos_next_credit_note = doc.is_return and (doc.dgii_ecf_type|string) == '34'"
 	if credit_note_flag not in html:
 		html = "{%- set " + credit_note_flag + " -%}\n" + html
+	if receipt_item_taxes and "/* POS Next aligned receipt columns */" not in html:
+		style_end = html.find("</style>")
+		if style_end < 0:
+			raise ValueError("POS Next Receipt is missing its expected style section")
+		aligned_columns = """\n<style>
+	/* POS Next aligned receipt columns */
+	.row > span { display: table-cell; vertical-align: middle; }
+	.row.item-details > span:first-child { width: 50%; text-align: left; }
+	.row.item-details > span:nth-child(2) { width: 20%; text-align: right; white-space: nowrap; }
+	.row.item-details > span:nth-child(3) { width: 30%; text-align: right; white-space: nowrap; }
+	.row.subtotal-row > span:first-child { width: 40%; text-align: left; }
+	.row.subtotal-row > span:nth-child(2) { width: 30%; text-align: right; white-space: nowrap; }
+	.row.subtotal-row > span:nth-child(3) { width: 30%; text-align: right; white-space: nowrap; }
+</style>\n"""
+		html = (
+			html[: style_end + len("</style>")]
+			+ aligned_columns
+			+ html[style_end + len("</style>") :]
+		)
 
 	positive_tax_total_condition = (
 		"{%- if doc.total_taxes_and_charges and doc.total_taxes_and_charges > 0 -%}"
@@ -343,6 +365,13 @@ def _inject_receipt_ecf_details(
 		return f"({value})|abs if _pos_next_credit_note else ({value})"
 
 	item_loop = "{%- for item in doc.items -%}"
+	item_tax_total_marker = "<!-- POS Next item tax total -->"
+	if receipt_item_taxes and item_tax_total_marker not in html:
+		html = html.replace(
+			item_loop,
+			f"{item_tax_total_marker}\n{{%- set _pos_next_item_tax_total = namespace(amount=0) -%}}\n{item_loop}",
+			1,
+		)
 	item_rate_assignment = (
 		"{%- set _pos_next_item_rate = item.price_list_rate "
 		"if (item.discount_amount or item.discount_percentage) and item.price_list_rate is not none "
@@ -350,8 +379,31 @@ def _inject_receipt_ecf_details(
 	)
 	if item_loop in html and item_rate_assignment not in html:
 		html = html.replace(item_loop, item_loop + "\n" + item_rate_assignment, 1)
-	html = html.replace("item.qty * (item.price_list_rate or item.rate)", "item.qty * _pos_next_item_rate")
+		html = html.replace("item.qty * (item.price_list_rate or item.rate)", "item.qty * _pos_next_item_rate")
 	html = html.replace("item.price_list_rate or item.rate", "_pos_next_item_rate")
+	if receipt_item_taxes and "<!-- POS Next item tax -->" not in html:
+		row_start = html.find('<div class="row item-details">')
+		row_end = html.find("</div>", row_start)
+		if row_start < 0 or row_end < 0:
+			raise ValueError("POS Next Receipt is missing its expected item details row")
+		row = html[row_start:row_end]
+		free_branch_start = row.find("{%- if item.is_free_item -%}")
+		normal_branch_start = row.find("{%- else -%}", free_branch_start + 1)
+		if free_branch_start < 0 or normal_branch_start < 0:
+			raise ValueError("POS Next Receipt item details branches have an unexpected structure")
+		span_ends = []
+		for branch_start in (free_branch_start, normal_branch_start):
+			span_end = row.find("</span>", branch_start)
+			if span_end < 0:
+				raise ValueError("POS Next Receipt item details row has an unexpected structure")
+			span_ends.append(span_end + len("</span>"))
+		for span_end in sorted(span_ends, reverse=True):
+			row = row[:span_end] + "\n" + receipt_item_taxes.strip() + row[span_end:]
+		html = html[:row_start] + row.replace(
+			'<div class="row item-details">',
+			'<div class="row item-details" style="display: table; table-layout: fixed; width: 100%;">',
+			1,
+		) + html[row_end:]
 
 	total_tax_expression = (
 		"doc.total_taxes_and_charges or "
@@ -437,16 +489,25 @@ def _inject_receipt_ecf_details(
 		html = html[:footer_end] + "\n" + receipt_qr.strip() + html[footer_end:]
 
 	if receipt_taxes and "<!-- POS Next tax breakdown -->" not in html:
+		subtotal_label = "<span>Subtotal:</span>"
 		label = "<span>Impuesto:</span>"
+		subtotal_label_start = html.find(subtotal_label)
 		label_start = html.find(label)
-		if label_start < 0:
-			raise ValueError("POS Next Receipt is missing its generic tax row")
+		if subtotal_label_start < 0 or label_start < 0:
+			raise ValueError("POS Next Receipt is missing its subtotal or generic tax row")
+		subtotal_row_start = html.rfind('<div class="row" style="font-size: 11px;">', 0, subtotal_label_start)
 		row_start = html.rfind('<div class="row" style="font-size: 11px;">', 0, label_start)
 		row_end = html.find("</div>", label_start)
-		if row_start < 0 or row_end < 0 or "doc.total_taxes_and_charges" not in html[label_start:row_end]:
+		if (
+			subtotal_row_start < 0
+			or row_start < 0
+			or row_end < 0
+			or "doc.grand_total" not in html[subtotal_row_start:label_start]
+			or "doc.total_taxes_and_charges" not in html[label_start:row_end]
+		):
 			raise ValueError("POS Next Receipt tax row has an unexpected structure")
 		row_end += len("</div>")
-		html = html[:row_start] + receipt_taxes.strip() + html[row_end:]
+		html = html[:subtotal_row_start] + receipt_taxes.strip() + html[row_end:]
 
 	if receipt_item_code and "<!-- POS Next item code -->" not in html:
 		item_name_start = html.find('<div class="item-name">{{ item.item_name }}')

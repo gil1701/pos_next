@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from jinja2 import Environment
+from jinja2.utils import Namespace
 
 from pos_next.api.dgii import (
 	_refresh_ecf_status_for_print,
@@ -23,6 +24,17 @@ RECEIPT_ISSUER_PATH = RECEIPT_PATH.with_name("ecf_issuer.html")
 RECEIPT_QR_PATH = RECEIPT_PATH.with_name("ecf_qr.html")
 RECEIPT_TAXES_PATH = RECEIPT_PATH.with_name("tax_breakdown.html")
 RECEIPT_ITEM_CODE_PATH = RECEIPT_PATH.with_name("item_code.html")
+RECEIPT_ITEM_TAXES_PATH = RECEIPT_PATH.with_name("item_taxes.html")
+
+
+def _extract_jinja_loop(html, start_marker):
+	start = html.index(start_marker)
+	depth = 0
+	for match in re.finditer(r"{%-\s*(for|endfor)\b.*?-%}", html[start:], re.DOTALL):
+		depth += 1 if match.group(1) == "for" else -1
+		if depth == 0:
+			return html[start : start + match.end()]
+	raise ValueError(f"Unclosed Jinja loop: {start_marker}")
 
 
 class TestReceiptEcfDetails(unittest.TestCase):
@@ -34,6 +46,7 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		cls.qr_template = RECEIPT_QR_PATH.read_text(encoding="utf-8")
 		cls.taxes_template = RECEIPT_TAXES_PATH.read_text(encoding="utf-8")
 		cls.item_code_template = RECEIPT_ITEM_CODE_PATH.read_text(encoding="utf-8")
+		cls.item_taxes_template = RECEIPT_ITEM_TAXES_PATH.read_text(encoding="utf-8")
 		cls.environment = Environment(autoescape=True)
 
 	def render_details(self, **invoice_fields):
@@ -61,13 +74,17 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			self.issuer_template,
 			self.taxes_template,
 			self.item_code_template,
+			self.item_taxes_template,
 		)
 
 		self.assertIn("<!-- POS Next DGII issuer RNC -->", html)
 		self.assertIn("<!-- POS Next DGII receipt details -->", html)
 		self.assertIn("<!-- POS Next DGII receipt QR -->", html)
+		self.assertIn('alt="Código QR de consulta DGII"', html)
+		self.assertIn("ecf_qr.qr_data_uri", html)
 		self.assertIn("<!-- POS Next tax breakdown -->", html)
 		self.assertIn("Total impuestos:", html)
+		self.assertNotIn("frappe.parse_json", html)
 		self.assertNotIn("Desarrollado por POS Next", self.source_html)
 		self.assertIn(
 			"doc.total_taxes_and_charges or (doc.taxes|selectattr('tax_amount')|sum(attribute='tax_amount'))",
@@ -85,8 +102,18 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertEqual(html.count("<!-- POS Next DGII receipt details -->"), 1)
 		self.assertEqual(html.count("<!-- POS Next DGII receipt QR -->"), 1)
 		self.assertEqual(html.count("<!-- POS Next item code -->"), 1)
+		self.assertEqual(html.count("<!-- POS Next item tax -->"), 2)
+		self.assertIn("<!-- POS Next item tax total -->", html)
+		self.assertIn("border-top: 2px solid #000", html)
+		self.assertNotIn("display: grid", html)
+		self.assertIn("/* POS Next aligned receipt columns */", html)
+		self.assertIn(".item-details > span:nth-child(2)", html)
+		self.assertIn('style="display: table; table-layout: fixed; width: 100%;"', html)
 		self.assertNotIn("Desarrollado por POS Next", html)
-		self.assertLess(html.index("<!-- POS Next item code -->"), html.index('<div class="row item-details">'))
+		self.assertLess(
+			html.index("<!-- POS Next item code -->"),
+			html.index('<div class="row item-details" style='),
+		)
 		self.assertLess(html.index("<!-- POS Next DGII issuer RNC -->"), html.index("<!-- POS Next DGII receipt details -->"))
 		self.assertGreater(
 			html.index("<!-- POS Next DGII receipt QR -->"),
@@ -100,16 +127,17 @@ class TestReceiptEcfDetails(unittest.TestCase):
 				self.issuer_template,
 				self.taxes_template,
 				self.item_code_template,
+				self.item_taxes_template,
 			),
 			html,
 		)
 
-	def test_tax_template_prints_each_description_and_exact_amount(self):
+	def test_tax_template_groups_amounts_by_description_and_rate(self):
 		template = self.environment.from_string(self.taxes_template)
 		rendered = template.render(
 			doc=SimpleNamespace(
-				grand_total=136.5,
-				total_taxes_and_charges=36.5,
+				grand_total=141.5,
+				total_taxes_and_charges=41.5,
 				taxes=[
 					{
 						"description": "ITBIS",
@@ -117,6 +145,13 @@ class TestReceiptEcfDetails(unittest.TestCase):
 						"rate": 18,
 						"charge_type": "On Net Total",
 						"tax_amount": 18,
+					},
+					{
+						"description": "ITBIS",
+						"account_head": "ITBIS - C",
+						"rate": 18,
+						"charge_type": "On Net Total",
+						"tax_amount": 5,
 					},
 					{
 						"description": "Selectivo al consumo",
@@ -128,15 +163,111 @@ class TestReceiptEcfDetails(unittest.TestCase):
 				],
 			),
 			currency_symbol="$",
+			_pos_next_item_tax_total=SimpleNamespace(amount=41.5),
+			json=json,
 		)
 
-		self.assertIn("ITBIS (18%):", rendered)
-		self.assertIn("$ 18.00", rendered)
-		self.assertIn("Selectivo al consumo (18.5%):", rendered)
+		self.assertIn("ITBIS @ (18%):", rendered)
+		self.assertIn("$ 23.00", rendered)
+		self.assertIn("Selectivo al consumo @ (18.5%):", rendered)
 		self.assertIn("$ 18.50", rendered)
 		self.assertIn("Total impuestos:", rendered)
-		self.assertIn("$ 36.50", rendered)
-		self.assertNotIn("Subtotal:", rendered)
+		self.assertIn("$ 41.50", rendered)
+		self.assertIn("Subtotal:", rendered)
+		self.assertIn("$ 100.00", rendered)
+		self.assertEqual(rendered.count("ITBIS @ (18%):"), 1)
+		self.assertIn('class="row subtotal-row" style="font-size: 11px; font-weight: bold;', rendered)
+
+	def test_tax_template_splits_item_wise_tax_details_by_rate(self):
+		rendered = self.environment.from_string(self.taxes_template).render(
+			doc=SimpleNamespace(
+				is_return=False,
+				dgii_ecf_type="",
+				grand_total=8568,
+				total_taxes_and_charges=1268,
+				taxes=[
+					{
+						"description": "ITBIS @ 16.0",
+						"account_head": "ITBIS - C",
+						"rate": 16,
+						"charge_type": "On Net Total",
+						"tax_amount": 1268,
+						"item_wise_tax_detail": json.dumps(
+							{"item-16": [16, 368], "item-18": [18, 900]}
+						),
+					}
+				],
+				items=[
+					{"name": "item-16", "item_code": "SKU-16", "item_tax_rate": '{"ITBIS - C": 16}'},
+					{"name": "item-18", "item_code": "SKU-18", "item_tax_rate": '{"ITBIS - C": 18}'},
+				],
+			),
+			currency_symbol="$",
+			_pos_next_item_tax_total=SimpleNamespace(amount=1268),
+			json=json,
+		)
+
+		self.assertRegex(rendered, r"ITBIS @ \(16%\):</span>\s*<span>\$ 368\.00")
+		self.assertRegex(rendered, r"ITBIS @ \(18%\):</span>\s*<span>\$ 900\.00")
+		self.assertEqual(rendered.count("ITBIS @ (16%):"), 1)
+		self.assertEqual(rendered.count("ITBIS @ (18%):"), 1)
+		self.assertNotIn("ITBIS @ 16.0", rendered)
+		self.assertRegex(rendered, r"Total impuestos:</span>\s*<span>\$ 1,268\.00")
+
+	def test_tax_template_uses_item_rates_when_item_wise_details_are_missing(self):
+		rendered = self.environment.from_string(self.taxes_template).render(
+			doc=SimpleNamespace(
+				is_return=False,
+				dgii_ecf_type="",
+				grand_total=8568,
+				total_taxes_and_charges=1268,
+				taxes=[
+					{
+						"description": "ITBIS @ 16.0",
+						"account_head": "ITBIS - C",
+						"rate": 16,
+						"charge_type": "On Net Total",
+						"tax_amount": 1268,
+					}
+				],
+				items=[
+					{"name": "item-16", "item_code": "SKU-16", "amount": 2300, "item_tax_rate": '{"ITBIS - C": 16}'},
+					{"name": "item-18", "item_code": "SKU-18", "amount": 5000, "item_tax_rate": '{"ITBIS - C": 18}'},
+				],
+			),
+			currency_symbol="$",
+			_pos_next_item_tax_total=SimpleNamespace(amount=1268),
+			json=json,
+		)
+
+		self.assertRegex(rendered, r"ITBIS @ \(16%\):</span>\s*<span>\$ 368\.00")
+		self.assertRegex(rendered, r"ITBIS @ \(18%\):</span>\s*<span>\$ 900\.00")
+		self.assertNotIn("ITBIS @ 16.0", rendered)
+
+	def test_tax_label_does_not_duplicate_at_sign(self):
+		rendered = self.environment.from_string(self.taxes_template).render(
+			doc=SimpleNamespace(
+				is_return=False,
+				dgii_ecf_type="",
+				grand_total=118,
+				total_taxes_and_charges=18,
+				taxes=[
+					{
+						"description": "ITBIS @",
+						"account_head": "ITBIS - C",
+						"rate": 18,
+						"charge_type": "On Net Total",
+						"tax_amount": 18,
+					}
+				],
+			),
+			currency_symbol="$",
+			_pos_next_item_tax_total=SimpleNamespace(amount=18),
+			json=json,
+		)
+
+		self.assertIn("ITBIS @ (18%):", rendered)
+		self.assertNotIn("ITBIS @ @", rendered)
 
 	def test_receipt_prints_discount_total_for_all_item_units(self):
 		html = _inject_receipt_ecf_details(
@@ -146,6 +277,7 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			self.issuer_template,
 			self.taxes_template,
 			self.item_code_template,
+			self.item_taxes_template,
 		)
 		match = re.search(
 			r'<div class="row discount-line">.*?currency_symbol }} ({{.*?}})</span>',
@@ -176,11 +308,11 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			self.issuer_template,
 			self.taxes_template,
 			self.item_code_template,
+			self.item_taxes_template,
 		)
-		start = html.index("{%- for item in doc.items -%}")
-		end_marker = "{%- endfor -%}"
-		end = html.index(end_marker, start) + len(end_marker)
-		item_template = self.environment.from_string(html[start:end])
+		item_template = self.environment.from_string(
+			_extract_jinja_loop(html, "{%- for item in doc.items -%}")
+		)
 
 		regular_item = SimpleNamespace(
 			qty=2,
@@ -194,9 +326,10 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			serial_no=None,
 		)
 		regular_receipt = item_template.render(
-			doc=SimpleNamespace(items=[regular_item]),
+			doc=SimpleNamespace(items=[regular_item], taxes=[]),
 			currency_symbol="$",
 			_pos_next_credit_note=False,
+			_pos_next_item_tax_total=Namespace(amount=0),
 		)
 		self.assertIn("$ 200,000.00", regular_receipt)
 		self.assertIn("$ 400,000.00", regular_receipt)
@@ -211,13 +344,61 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			}
 		)
 		discounted_receipt = item_template.render(
-			doc=SimpleNamespace(items=[discounted_item]),
+			doc=SimpleNamespace(items=[discounted_item], taxes=[]),
 			currency_symbol="$",
 			_pos_next_credit_note=False,
+			_pos_next_item_tax_total=Namespace(amount=0),
 		)
 		self.assertIn("$ 1,500.00", discounted_receipt)
 		self.assertIn("$ 3,000.00", discounted_receipt)
 		self.assertIn("$ 100.00", discounted_receipt)
+
+	def test_receipt_shows_item_tax_between_rate_and_line_total(self):
+		html = _inject_receipt_ecf_details(
+			self.source_html,
+			self.details_template,
+			self.qr_template,
+			self.issuer_template,
+			self.taxes_template,
+			self.item_code_template,
+			self.item_taxes_template,
+		)
+		item_template = self.environment.from_string(
+			_extract_jinja_loop(html, "{%- for item in doc.items -%}")
+		)
+		item = SimpleNamespace(
+			name="row-1",
+			item_code="SKU-1",
+			item_name="Taxed item",
+			qty=1,
+			amount=2300,
+			rate=2300,
+			price_list_rate=2300,
+			item_tax_rate="{}",
+			discount_amount=0,
+			discount_percentage=0,
+			is_free_item=0,
+			serial_no=None,
+		)
+		tax = SimpleNamespace(
+			account_head="ITBIS - C",
+			item_wise_tax_detail=json.dumps({"SKU-1": [16, 368]}),
+			tax_amount=368,
+			tax_amount_after_discount_amount=368,
+		)
+		item_tax_total = Namespace(amount=0)
+		rendered = item_template.render(
+			doc=SimpleNamespace(items=[item], taxes=[tax]),
+			currency_symbol="$",
+			_pos_next_credit_note=False,
+			_pos_next_item_tax_total=item_tax_total,
+			json=json,
+		)
+
+		self.assertIn('class="pos-next-item-tax">$ 368.00', rendered)
+		self.assertLess(rendered.index("1 × $ 2,300.00"), rendered.index("class=\"pos-next-item-tax\""))
+		self.assertLess(rendered.index("class=\"pos-next-item-tax\""), rendered.rfind("$ 2,300.00"))
+		self.assertAlmostEqual(item_tax_total.amount, 368)
 
 	def test_credit_note_prints_positive_itbis_and_other_taxes_when_aggregate_is_zero(self):
 		template = self.environment.from_string(self.taxes_template)
@@ -245,21 +426,24 @@ class TestReceiptEcfDetails(unittest.TestCase):
 				],
 			),
 			currency_symbol="$",
+			_pos_next_item_tax_total=SimpleNamespace(amount=293),
+			json=json,
 		)
 
-		self.assertIn("ITBIS (18%):", rendered)
+		self.assertIn("ITBIS @ (18%):", rendered)
 		self.assertIn("$ 243.00", rendered)
-		self.assertIn("Selectivo al consumo (10%):", rendered)
+		self.assertIn("Selectivo al consumo @ (10%):", rendered)
 		self.assertIn("$ 50.00", rendered)
 		self.assertIn("Total impuestos:", rendered)
 		self.assertIn("$ 293.00", rendered)
 
-	def test_item_code_is_small_left_aligned_and_escaped_below_the_item_name(self):
+	def test_item_code_is_smaller_bold_left_aligned_and_escaped_below_the_item_name(self):
 		template = self.environment.from_string(self.item_code_template)
 		rendered = template.render(item=SimpleNamespace(item_code="SKU <001>"))
 
 		self.assertIn('class="item-code"', rendered)
-		self.assertIn("font-size: 9px", rendered)
+		self.assertIn("font-size: 10px", rendered)
+		self.assertIn("font-weight: bold", rendered)
 		self.assertIn("text-align: left", rendered)
 		self.assertIn("SKU &lt;001&gt;", rendered)
 		self.assertEqual(template.render(item=SimpleNamespace(item_code="")), "")

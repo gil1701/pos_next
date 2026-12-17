@@ -1,0 +1,107 @@
+<!-- POS Next item tax -->
+{%- set _pos_next_current_item_index = loop.index0 -%}
+{%- set _pos_next_item_tax = namespace(amount=0) -%}
+{%- for _pos_next_tax in doc.taxes or [] -%}
+{%- set _pos_next_tax_detail = namespace(found=false, amount=0) -%}
+{%- set _pos_next_tax_details = json.loads(_pos_next_tax.item_wise_tax_detail or "{}") -%}
+{%- set _pos_next_detail = _pos_next_tax_details.get(item.name) if item.name else none -%}
+{%- if _pos_next_detail is not none -%}
+{%- set _pos_next_tax_detail.found = true -%}
+{%- if _pos_next_detail is mapping -%}
+{%- set _pos_next_tax_detail.amount = (_pos_next_detail.tax_amount or _pos_next_detail.amount or _pos_next_detail.value or 0)|float -%}
+{%- elif _pos_next_detail is sequence and _pos_next_detail is not string -%}
+{%- set _pos_next_tax_detail.amount = (_pos_next_detail[1] if _pos_next_detail|length > 1 else _pos_next_detail[0])|float -%}
+{%- else -%}
+{%- set _pos_next_tax_detail.amount = _pos_next_detail|float -%}
+{%- endif -%}
+{%- else -%}
+{%- set _pos_next_detail = _pos_next_tax_details.get(item.item_code) if item.item_code else none -%}
+{%- if _pos_next_detail is not none -%}
+{%- set _pos_next_tax_detail.found = true -%}
+{%- if _pos_next_detail is mapping -%}
+{%- set _pos_next_tax_detail.amount = (_pos_next_detail.tax_amount or _pos_next_detail.amount or _pos_next_detail.value or 0)|float -%}
+{%- elif _pos_next_detail is sequence and _pos_next_detail is not string -%}
+{%- set _pos_next_tax_detail.amount = (_pos_next_detail[1] if _pos_next_detail|length > 1 else _pos_next_detail[0])|float -%}
+{%- else -%}
+{%- set _pos_next_tax_detail.amount = _pos_next_detail|float -%}
+{%- endif -%}
+{%- set _pos_next_weight = namespace(current=0, total=0, count=0, last_index=-1) -%}
+{%- for _pos_next_candidate in doc.items or [] -%}
+{%- if _pos_next_candidate.item_code == item.item_code -%}
+{%- set _pos_next_candidate_base = _pos_next_candidate.amount|default(0)|abs -%}
+{%- if not _pos_next_candidate_base -%}
+{%- set _pos_next_candidate_base = (_pos_next_candidate.qty|default(0)|abs) * (_pos_next_candidate.rate or _pos_next_candidate.price_list_rate or 0)|abs -%}
+{%- endif -%}
+{%- set _pos_next_weight.total = _pos_next_weight.total + _pos_next_candidate_base -%}
+{%- set _pos_next_weight.count = _pos_next_weight.count + 1 -%}
+{%- set _pos_next_weight.last_index = loop.index0 -%}
+{%- if _pos_next_candidate.name == item.name or loop.index0 == _pos_next_current_item_index -%}
+{%- set _pos_next_weight.current = _pos_next_candidate_base -%}
+{%- endif -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if _pos_next_weight.total -%}
+{%- if _pos_next_current_item_index == _pos_next_weight.last_index -%}
+{%- set _pos_next_previous_amount = namespace(value=0) -%}
+{%- for _pos_next_candidate in doc.items or [] -%}
+{%- if _pos_next_candidate.item_code == item.item_code and loop.index0 != _pos_next_weight.last_index -%}
+{%- set _pos_next_candidate_base = _pos_next_candidate.amount|default(0)|abs -%}
+{%- if not _pos_next_candidate_base -%}
+{%- set _pos_next_candidate_base = (_pos_next_candidate.qty|default(0)|abs) * (_pos_next_candidate.rate or _pos_next_candidate.price_list_rate or 0)|abs -%}
+{%- endif -%}
+{%- set _pos_next_previous_amount.value = _pos_next_previous_amount.value + (_pos_next_tax_detail.amount * _pos_next_candidate_base / _pos_next_weight.total)|round(2) -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set _pos_next_tax_detail.amount = _pos_next_tax_detail.amount - _pos_next_previous_amount.value -%}
+{%- else -%}
+{%- set _pos_next_tax_detail.amount = (_pos_next_tax_detail.amount * _pos_next_weight.current / _pos_next_weight.total)|round(2) -%}
+{%- endif -%}
+{%- elif _pos_next_weight.count -%}
+{%- if _pos_next_current_item_index == _pos_next_weight.last_index -%}
+{%- set _pos_next_tax_detail.amount = _pos_next_tax_detail.amount - ((_pos_next_tax_detail.amount / _pos_next_weight.count)|round(2) * (_pos_next_weight.count - 1)) -%}
+{%- else -%}
+{%- set _pos_next_tax_detail.amount = (_pos_next_tax_detail.amount / _pos_next_weight.count)|round(2) -%}
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- if not _pos_next_tax_detail.found and _pos_next_tax.account_head -%}
+{%- set _pos_next_item_rates = json.loads(item.item_tax_rate or "{}") -%}
+{%- set _pos_next_rate = namespace(value=0) -%}
+{%- for _pos_next_account, _pos_next_value in _pos_next_item_rates.items() -%}
+{%- if _pos_next_account|string|lower == _pos_next_tax.account_head|string|lower -%}
+{%- set _pos_next_rate.value = _pos_next_value|float -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if _pos_next_rate.value -%}
+{%- set _pos_next_weight = namespace(current=0, total=0) -%}
+{%- for _pos_next_candidate in doc.items or [] -%}
+{%- set _pos_next_candidate_rates = json.loads(_pos_next_candidate.item_tax_rate or "{}") -%}
+{%- set _pos_next_candidate_rate = namespace(value=0) -%}
+{%- for _pos_next_account, _pos_next_value in _pos_next_candidate_rates.items() -%}
+{%- if _pos_next_account|string|lower == _pos_next_tax.account_head|string|lower -%}
+{%- set _pos_next_candidate_rate.value = _pos_next_value|float -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if _pos_next_candidate_rate.value -%}
+{%- set _pos_next_candidate_base = _pos_next_candidate.amount|default(0)|abs -%}
+{%- if not _pos_next_candidate_base -%}
+{%- set _pos_next_candidate_base = (_pos_next_candidate.qty|default(0)|abs) * (_pos_next_candidate.rate or _pos_next_candidate.price_list_rate or 0)|abs -%}
+{%- endif -%}
+{%- set _pos_next_candidate_weight = _pos_next_candidate_base * _pos_next_candidate_rate.value|abs -%}
+{%- set _pos_next_weight.total = _pos_next_weight.total + _pos_next_candidate_weight -%}
+{%- if _pos_next_candidate.name == item.name or loop.index0 == _pos_next_current_item_index -%}
+{%- set _pos_next_weight.current = _pos_next_candidate_weight -%}
+{%- endif -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set _pos_next_tax_amount = (_pos_next_tax.tax_amount_after_discount_amount or _pos_next_tax.tax_amount or 0)|float -%}
+{%- if _pos_next_weight.total -%}
+{%- set _pos_next_tax_detail.amount = _pos_next_tax_amount * _pos_next_weight.current / _pos_next_weight.total -%}
+{%- endif -%}
+{%- endif -%}
+{%- endif -%}
+{%- set _pos_next_item_tax.amount = _pos_next_item_tax.amount + _pos_next_tax_detail.amount -%}
+{%- endfor -%}
+{%- set _pos_next_item_tax_total.amount = _pos_next_item_tax_total.amount + _pos_next_item_tax.amount -%}
+<span class="pos-next-item-tax">{{ currency_symbol }} {{ "{:,.2f}".format(_pos_next_item_tax.amount|abs if _pos_next_credit_note else _pos_next_item_tax.amount) }}</span>
