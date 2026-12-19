@@ -5,7 +5,6 @@ from frappe import _
 from frappe.utils import flt
 
 MODE_OF_PAYMENT_FIELD = "dgii_encf_payment_method"
-PAYMENT_ENTRY_FIELD = "dgii_payment_method"
 INVOICE_PAYMENT_FIELD = "dgii_encf_payment_method"
 
 PAYMENT_METHOD_OPTIONS = (
@@ -123,20 +122,24 @@ def apply_sales_invoice_payment_classifications(invoice):
 
 
 def apply_payment_entry_classification(payment_entry, invoice):
-	"""Set dgii_payment_method before a later-collection Payment Entry is saved."""
+	"""Validate the Mode of Payment mapping for a later fiscal collection.
+
+	DGII reports resolve later collections from Mode of Payment; do not create or
+	depend on a separate Payment Entry classification snapshot.
+	"""
 	require_classification = _requires_dgii_payment_method(invoice)
-	if not _has_field("Payment Entry", PAYMENT_ENTRY_FIELD):
-		if require_classification:
-			frappe.throw(
-				_("dgii_encf payment classification is unavailable. Run bench migrate before recording this payment.")
-			)
+	if not require_classification:
 		return None
 
 	mode_of_payment = _get_value(payment_entry, "mode_of_payment")
+	if not _has_field("Mode of Payment", MODE_OF_PAYMENT_FIELD):
+		frappe.throw(
+			_("dgii_encf payment settings are missing. Run bench migrate before recording this payment.")
+		)
+
 	method = get_mode_of_payment_dgii_method(mode_of_payment)
-	if require_classification and not method:
+	if not method:
 		_raise_missing_classification(mode_of_payment)
-	_set_value(payment_entry, PAYMENT_ENTRY_FIELD, method)
 	return method
 
 

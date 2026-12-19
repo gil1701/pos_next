@@ -28,7 +28,7 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 				if doctype == "Mode of Payment"
 				else (fieldname == dgii_payments.INVOICE_PAYMENT_FIELD)
 				if doctype == "Sales Invoice Payment"
-				else (fieldname == dgii_payments.PAYMENT_ENTRY_FIELD)
+				else False
 			)
 			return meta
 
@@ -269,21 +269,55 @@ class TestDgiiPaymentClassification(unittest.TestCase):
 
 		self.assertEqual(invoice.base_outstanding_amount, 115)
 
-	def test_payment_entry_is_classified_without_changing_reference_or_amount(self):
+	def test_payment_entry_uses_mode_mapping_without_custom_payment_entry_field(self):
+		self.fake_frappe.get_meta.side_effect = lambda doctype: SimpleNamespace(
+			has_field=lambda fieldname: (
+				doctype == "Mode of Payment" and fieldname == dgii_payments.MODE_OF_PAYMENT_FIELD
+			)
+		)
 		payment_entry = SimpleNamespace(
 			mode_of_payment="Card",
-			dgii_payment_method=None,
-			references=[{"reference_doctype": "Sales Invoice", "reference_name": "SINV-TEST-2", "allocated_amount": 40}],
+			dgii_payment_method="legacy snapshot",
+			references=[
+				{
+					"reference_doctype": "Sales Invoice",
+					"reference_name": "SINV-TEST-2",
+					"allocated_amount": 40,
+				}
+			],
 			paid_amount=40,
 		)
 		invoice = {"dgii_ecf_type": "31", "name": "SINV-TEST-2"}
 
-		dgii_payments.apply_payment_entry_classification(payment_entry, invoice)
+		result = dgii_payments.apply_payment_entry_classification(payment_entry, invoice)
 
-		self.assertEqual(payment_entry.dgii_payment_method, "Tarjeta de crédito")
+		self.assertEqual(result, "Tarjeta de crédito")
+		self.assertEqual(payment_entry.dgii_payment_method, "legacy snapshot")
 		self.assertEqual(payment_entry.paid_amount, 40)
 		self.assertEqual(payment_entry.references[0]["reference_name"], "SINV-TEST-2")
 		self.assertEqual(payment_entry.references[0]["allocated_amount"], 40)
+		self.assertNotIn("Payment Entry", [call.args[0] for call in self.fake_frappe.get_meta.call_args_list])
+
+	def test_payment_entry_rejects_missing_mode_mapping_for_fiscal_invoice(self):
+		self.fake_frappe.db.get_value.return_value = None
+		payment_entry = SimpleNamespace(mode_of_payment="Unmapped", paid_amount=40)
+		invoice = {"dgii_ecf_type": "31", "name": "SINV-TEST-3"}
+
+		with self.assertRaisesRegex(ValueError, "DGII payment method"):
+			dgii_payments.apply_payment_entry_classification(payment_entry, invoice)
+
+		self.assertFalse(hasattr(payment_entry, "dgii_payment_method"))
+
+	def test_payment_entry_without_fiscal_app_does_not_require_custom_fields(self):
+		self.fake_frappe.get_installed_apps.return_value = ["frappe", "erpnext", "pos_next"]
+		payment_entry = SimpleNamespace(mode_of_payment="Unmapped", paid_amount=40)
+		invoice = {"dgii_ecf_type": "31", "name": "SINV-TEST-4"}
+
+		result = dgii_payments.apply_payment_entry_classification(payment_entry, invoice)
+
+		self.assertIsNone(result)
+		self.fake_frappe.db.get_value.assert_not_called()
+		self.assertFalse(hasattr(payment_entry, "dgii_payment_method"))
 
 	def test_unpaid_non_electronic_invoice_does_not_require_dgii_configuration(self):
 		self.fake_frappe.get_installed_apps.return_value = ["frappe", "erpnext", "pos_next"]
