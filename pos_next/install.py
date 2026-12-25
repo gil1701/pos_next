@@ -19,6 +19,7 @@ import frappe
 from pos_next.permission_sync import sync_permission_matrix
 from pos_next.install_guard import is_legacy_erpnext_pos_settings
 from pos_next.eod_print_format import strip_eod_report_branding
+from pos_next.branding import ensure_encrypted_signature
 
 # Configure logger
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ def after_install():
 		ensure_customer_dgii_fields()
 		ensure_pos_supplier_payment_fields()
 		ensure_dgii_registry_sync_defaults()
+		ensure_brainwise_branding_signature()
 
 		# Load the app-owned print formats before assigning them to POS Profiles.
 		sync_print_formats()
@@ -67,6 +69,7 @@ def after_sync():
 	sync_permission_matrix()
 	ensure_ecf_dependency_setting()
 	ensure_pos_supplier_payment_fields()
+	ensure_brainwise_branding_signature()
 	frappe.clear_cache()
 
 
@@ -83,6 +86,7 @@ def after_migrate():
 		ensure_customer_dgii_fields()
 		ensure_pos_supplier_payment_fields()
 		ensure_dgii_registry_sync_defaults()
+		ensure_brainwise_branding_signature()
 		sync_print_formats()
 
 		# Setup default print format
@@ -105,6 +109,14 @@ def after_migrate():
 		frappe.log_error(title="POS Next Migration Error", message=frappe.get_traceback())
 		log_message(f"POS Next: Migration error - {e!s}", level="error")
 		raise
+
+
+def ensure_brainwise_branding_signature():
+	"""Initialize the BrainWise Branding singleton signature when needed."""
+	if not frappe.db.exists("DocType", "BrainWise Branding"):
+		return
+
+	ensure_encrypted_signature(frappe.get_single("BrainWise Branding"))
 
 
 def ensure_ecf_dependency_setting():

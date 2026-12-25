@@ -11,6 +11,8 @@ import json
 import frappe
 from frappe.utils import get_datetime, now
 
+from pos_next.branding import ensure_encrypted_signature
+
 
 def monitor_branding_integrity():
 	"""
@@ -32,12 +34,8 @@ def monitor_branding_integrity():
 			# Send notification to System Managers
 			send_tampering_alert(doc)
 
-		# Verify signature integrity
-		if not doc.encrypted_signature:
-			frappe.log_error(
-				title="BrainWise Branding - Missing Signature",
-				message="Branding configuration is missing encrypted signature. Please resave the BrainWise Branding document.",
-			)
+		# Initialize missing signatures instead of repeatedly logging the same error.
+		ensure_encrypted_signature(doc)
 
 		# Log monitoring activity
 		frappe.logger().info(
