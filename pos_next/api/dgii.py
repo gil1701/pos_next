@@ -5,7 +5,7 @@ from importlib import import_module
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, now_datetime, today
+from frappe.utils import cint, now_datetime
 
 from pos_next.dgii_registry import (
 	is_active_taxpayer_status,
@@ -16,9 +16,7 @@ from pos_next.dgii_registry import (
 
 REGISTRY_DOCTYPE = "POS DGII Registry"
 TAXPAYER_DOCTYPE = "POS DGII Taxpayer"
-ECF_TYPES = ("31", "32", "44", "45")
-TAXPAYER_REQUIRED_ECF_TYPES = ("31", "44", "45")
-RFCE_THRESHOLD_DOP = 250000
+ECF_API_PATH = "dgii_encf.dgii_encf.api.v1"
 
 
 def _has_doctype(doctype):
@@ -34,28 +32,24 @@ def _ecf_fields_available():
 	return frappe.get_meta("Sales Invoice").has_field("dgii_ecf_type")
 
 
-def _is_global_ecf_enabled(company):
-	"""Read dgii_encf's company-level pause without importing it at module load."""
-	if "dgii_encf" not in frappe.get_installed_apps():
-		return False
-	if not company:
-		return False
-
+def _get_ecf_api():
+	"""Load dgii_encf's optional public integration API without a hard dependency."""
 	try:
-		feature_control = import_module(
-			"dgii_encf.dgii_encf.doctype.ecf_settings.feature_control"
-		)
-		check_enabled = getattr(feature_control, "is_electronic_invoicing_enabled", None)
-		if not callable(check_enabled):
-			return False
-		return bool(check_enabled(company))
+		if "dgii_encf" not in frappe.get_installed_apps():
+			return None
+		return import_module(ECF_API_PATH)
 	except Exception:
-		# Fail closed for e-CF while allowing ordinary ERPNext invoices to continue.
-		return False
+		return None
+
+
+def _is_global_ecf_enabled(company):
+	"""Compatibility adapter to the centralized company-level e-CF switch."""
+	ecf_api = _get_ecf_api()
+	return bool(ecf_api and ecf_api.is_company_ecf_enabled(company))
 
 
 def is_pos_ecf_enabled(pos_profile=None, company=None):
-	"""Return whether both the POS and company settings allow new e-CFs."""
+	"""Return whether POS settings and dgii_encf's central capability allow e-CF."""
 	if pos_profile:
 		if not _has_doctype("POS Settings"):
 			return False
@@ -70,29 +64,37 @@ def is_pos_ecf_enabled(pos_profile=None, company=None):
 
 	if not company and pos_profile:
 		company = frappe.db.get_value("POS Profile", pos_profile, "company")
-	return _is_global_ecf_enabled(company)
+	ecf_api = _get_ecf_api()
+	if not ecf_api or not company:
+		return False
+	try:
+		return bool(ecf_api.get_capabilities(company, pos_profile=pos_profile).get("enabled"))
+	except Exception:
+		return False
 
 
-def _available_sequences(company, ecf_types=ECF_TYPES):
-	if not company or not _has_doctype("ECF Sequence"):
+def _available_sequences(company, ecf_types=None):
+	"""Compatibility wrapper; the authoritative sequence check is in dgii_encf."""
+	ecf_api = _get_ecf_api()
+	if not ecf_api or not company:
 		return set()
-
-	sequences = frappe.get_all(
-		"ECF Sequence",
-		filters={"company": company, "disabled": 0, "ecf_type": ["in", list(ecf_types)]},
-		fields=["ecf_type", "next_number", "last_number", "expiry_date"],
-	)
-	available = set()
-	for sequence in sequences:
-		try:
-			if not sequence.next_number or int(sequence.next_number) > int(sequence.last_number or 0):
-				continue
-		except (TypeError, ValueError):
-			continue
-		if sequence.expiry_date and getdate(sequence.expiry_date) < getdate(today()):
-			continue
-		available.add(str(sequence.ecf_type))
-	return available
+	if ecf_types is None:
+		operation = "sale"
+	else:
+		normalized_types = tuple(str(value) for value in ecf_types)
+		operation = (
+			"credit_note"
+			if "34" in normalized_types
+			else "debit_note"
+			if "33" in normalized_types
+			else "sale"
+		)
+	try:
+		capabilities = ecf_api.get_capabilities(company, operation=operation)
+		available = set(capabilities.get("available_types") or [])
+		return available if ecf_types is None else available.intersection(normalized_types)
+	except Exception:
+		return set()
 
 
 def _registry_summary():
@@ -129,9 +131,8 @@ def _can_update_registry():
 
 
 def _requires_tax_id(ecf_type, grand_total):
-	return str(ecf_type) in TAXPAYER_REQUIRED_ECF_TYPES or (
-		str(ecf_type) == "32" and flt(grand_total) >= RFCE_THRESHOLD_DOP
-	)
+	ecf_api = _get_ecf_api()
+	return bool(ecf_api and ecf_api.requires_buyer_tax_id(ecf_type, grand_total))
 
 
 @frappe.whitelist()
@@ -143,25 +144,48 @@ def get_pos_ecf_config(company=None, pos_profile=None):
 			frappe.throw(_("The POS Profile does not belong to the selected company."))
 		company = company or profile_company
 
-	pos_enabled = is_pos_ecf_enabled(pos_profile, company=company)
+	pos_settings_enabled = True
+	if pos_profile:
+		pos_settings_enabled = bool(
+			_has_doctype("POS Settings")
+			and frappe.get_meta("POS Settings").has_field("enable_electronic_invoicing")
+			and cint(frappe.db.get_value("POS Settings", {"pos_profile": pos_profile}, "enable_electronic_invoicing"))
+		)
 	if not _ecf_fields_available():
 		return {
 			"enabled": False,
-			"pos_enabled": pos_enabled,
+			"pos_enabled": pos_settings_enabled,
 			"ready": False,
 			"available_types": [],
+			"type_options": [],
 			"registry": _registry_summary(),
 			"can_update_registry": _can_update_registry(),
 		}
 
-	settings_available = bool(company and frappe.db.exists("ECF Settings", company))
-	available_types = sorted(_available_sequences(company)) if pos_enabled else []
+	ecf_api = _get_ecf_api()
+	if not ecf_api:
+		capabilities = {"enabled": False, "settings_available": False, "available_types": [], "type_options": []}
+	else:
+		try:
+			capabilities = ecf_api.get_capabilities(company, pos_profile=pos_profile, operation="sale")
+		except Exception:
+			capabilities = {"enabled": False, "settings_available": False, "available_types": [], "type_options": []}
+	pos_enabled = pos_settings_enabled and bool(capabilities.get("enabled"))
+	settings_available = bool(capabilities.get("settings_available"))
+	available_types = capabilities.get("available_types") or []
+	type_options = capabilities.get("type_options") or []
+	if not pos_enabled:
+		type_options = [{**option, "available": False} for option in type_options]
 	registry = _registry_summary()
 	return {
 		"enabled": pos_enabled,
-		"pos_enabled": pos_enabled,
+		"pos_enabled": pos_settings_enabled,
 		"ready": pos_enabled and settings_available and bool(available_types),
-		"available_types": available_types,
+		"available_types": available_types if pos_enabled else [],
+		"type_options": type_options,
+		"buyer_identity_policy": capabilities.get("buyer_identity_policy") or {},
+		"api_version": capabilities.get("api_version"),
+		"environment": capabilities.get("environment"),
 		"settings_available": settings_available,
 		"registry": registry,
 		"can_update_registry": _can_update_registry(),
@@ -320,14 +344,17 @@ def apply_pos_ecf_fields(invoice, request_data=None):
 		return
 	if not is_pos_ecf_enabled(invoice.get("pos_profile"), company=invoice.get("company")):
 		if cint(invoice.get("docstatus") or 0) == 0:
-			if (
-				invoice.get("name")
-				and _has_doctype("ECF Document")
-				and frappe.db.exists("ECF Document", {"sales_invoice": invoice.name})
-			):
-				frappe.throw(
-					_("This invoice already has an e-CF record; its fiscal sequence and history were preserved.")
-				)
+			ecf_api = _get_ecf_api()
+			if invoice.get("name") and (invoice.get("dgii_ecf_type") or invoice.get("dgii_encf")):
+				if not ecf_api:
+					frappe.throw(
+						_("The e-CF history cannot be checked right now; fiscal fields were preserved."),
+						frappe.ValidationError,
+					)
+				if ecf_api.get_ecf_for_invoice(invoice.name):
+					frappe.throw(
+						_("This invoice already has an e-CF record; its fiscal sequence and history were preserved.")
+					)
 			meta = frappe.get_meta("Sales Invoice")
 			for fieldname in ("dgii_ecf_type", "dgii_encf"):
 				if meta.has_field(fieldname):
@@ -335,7 +362,8 @@ def apply_pos_ecf_fields(invoice, request_data=None):
 		return
 	if invoice.get("is_return"):
 		return
-	if "dgii_encf" not in frappe.get_installed_apps():
+	ecf_api = _get_ecf_api()
+	if not ecf_api:
 		if (request_data or {}).get("dgii_ecf_type"):
 			frappe.throw(_("Install and migrate the dgii_encf app to issue electronic fiscal receipts."))
 		return
@@ -343,29 +371,13 @@ def apply_pos_ecf_fields(invoice, request_data=None):
 		frappe.throw(_("The e-CF fields are missing. Run bench migrate for dgii_encf."))
 
 	request_data = request_data or {}
-	ecf_type = str(request_data.get("dgii_ecf_type") or invoice.get("dgii_ecf_type") or "").strip()
-	if not ecf_type and int(flt(invoice.get("is_pos"))):
-		ecf_type = "32"
+	prepared = ecf_api.prepare_pos_sales_invoice(invoice, request_data)
+	ecf_type = prepared.get("ecf_type")
 	if not ecf_type:
 		return
-	if ecf_type not in ECF_TYPES:
-		frappe.throw(
-			_("POS sales can issue e-CF 31, 32, 44 (Special Regimes), or 45 (Governmental).")
-		)
-	if not invoice.company or not frappe.db.exists("ECF Settings", invoice.company):
-		frappe.throw(_("Configure ECF Settings for company {0} before completing POS sales.").format(invoice.company))
-	if ecf_type not in _available_sequences(invoice.company):
-		frappe.throw(
-			_("No hay una secuencia DGII vigente y disponible para el e-CF {0} de esta empresa.").format(ecf_type)
-		)
-
-	invoice.dgii_ecf_type = ecf_type
 	explicit_tax_id = request_data.get("dgii_customer_tax_id")
-	tax_id = normalize_tax_id(explicit_tax_id or invoice.get("tax_id"))
-	if not tax_id and invoice.get("customer"):
-		tax_id = normalize_tax_id(frappe.db.get_value("Customer", invoice.customer, "tax_id"))
-
-	requires_tax_id = _requires_tax_id(ecf_type, invoice.get("grand_total"))
+	tax_id = normalize_tax_id(prepared.get("buyer_tax_id") or explicit_tax_id)
+	requires_tax_id = bool(prepared.get("requires_buyer_tax_id"))
 	if not tax_id:
 		if requires_tax_id:
 			frappe.throw(_("La factura e-CF seleccionada requiere un RNC/Cédula verificado en el padrón DGII."))
@@ -502,35 +514,11 @@ def get_pos_invoice_ecf_expiry_date(invoice_name):
 	"""Return the expiry date of the sequence used for a POS invoice's e-CF."""
 	if not invoice_name:
 		return None
-	if not frappe.has_permission("Sales Invoice", "read", invoice_name):
-		frappe.throw(_("You do not have permission to view this invoice."), frappe.PermissionError)
-	if "dgii_encf" not in frappe.get_installed_apps() or not _has_doctype("ECF Document"):
+	ecf_api = _get_ecf_api()
+	if not ecf_api:
 		return None
-
-	filters = {"sales_invoice": invoice_name}
-	if frappe.get_meta("Sales Invoice").has_field("dgii_encf"):
-		encf = frappe.db.get_value("Sales Invoice", invoice_name, "dgii_encf")
-		if encf:
-			filters["encf"] = encf
-
-	ecfs = frappe.get_all(
-		"ECF Document",
-		filters=filters,
-		fields=["ecf_sequence", "sequence_expiry_date"],
-		order_by="creation desc",
-		limit_page_length=1,
-	)
-	if not ecfs:
-		return None
-
-	ecf = ecfs[0]
-	expiry_date = ecf.get("sequence_expiry_date")
-	if not expiry_date and ecf.get("ecf_sequence") and _has_doctype("ECF Sequence"):
-		expiry_date = frappe.db.get_value("ECF Sequence", ecf.get("ecf_sequence"), "expiry_date")
-	if not expiry_date:
-		return None
-
-	return getdate(expiry_date).strftime("%d-%m-%Y")
+	metadata = ecf_api.get_sales_invoice_receipt_metadata(invoice_name)
+	return metadata.get("sequence_expiry_date") if metadata else None
 
 
 @frappe.whitelist()
@@ -538,14 +526,11 @@ def get_pos_invoice_issuer_tax_id(invoice_name):
 	"""Return the issuing Company's tax ID for an e-CF POS invoice."""
 	if not invoice_name:
 		return None
-	if not frappe.has_permission("Sales Invoice", "read", invoice_name):
-		frappe.throw(_("You do not have permission to view this invoice."), frappe.PermissionError)
-
-	invoice = frappe.get_doc("Sales Invoice", invoice_name)
-	if not invoice.get("dgii_ecf_type") or not invoice.get("company"):
+	ecf_api = _get_ecf_api()
+	if not ecf_api:
 		return None
-
-	return frappe.db.get_value("Company", invoice.company, "tax_id")
+	metadata = ecf_api.get_sales_invoice_receipt_metadata(invoice_name)
+	return metadata.get("company_tax_id") if metadata else None
 
 
 @frappe.whitelist()
@@ -553,113 +538,7 @@ def get_pos_invoice_ecf_qr(invoice_name):
 	"""Return the official DGII QR data for a signed and accepted POS invoice."""
 	if not invoice_name:
 		return None
-	if not frappe.has_permission("Sales Invoice", "read", invoice_name):
-		frappe.throw(_("You do not have permission to view this invoice."), frappe.PermissionError)
-	if "dgii_encf" not in frappe.get_installed_apps() or not frappe.db.exists("DocType", "ECF Document"):
+	ecf_api = _get_ecf_api()
+	if not ecf_api:
 		return None
-
-	ecfs = frappe.get_all(
-		"ECF Document",
-		filters={"sales_invoice": invoice_name},
-		fields=["name", "dgii_status", "track_id"],
-		order_by="creation desc",
-		limit_page_length=5,
-	)
-	if not ecfs:
-		return None
-
-	from dgii_encf.dgii_encf.doctype.ecf_document.printing import (
-		DGII_ENVIRONMENTS,
-		_make_qr_svg_data_uri,
-		build_dgii_qr_url,
-		extract_ecf_print_data,
-	)
-	from dgii_encf.dgii_encf.doctype.ecf_document.schema_validation import validate_ecf_xml
-	from dgii_encf.dgii_encf.doctype.ecf_document.signing import verify_xml_signature
-
-	for ecf_row in ecfs:
-		status = _refresh_ecf_status_for_print(ecf_row)
-		if status not in {"Aceptado", "Aceptado condicional"}:
-			continue
-
-		ecf = frappe.get_doc("ECF Document", ecf_row.name)
-		if not ecf.signed_xml or ecf.dgii_environment not in DGII_ENVIRONMENTS:
-			continue
-
-		file_name = frappe.db.get_value("File", {"file_url": ecf.signed_xml}, "name")
-		if not file_name:
-			continue
-		signed_file = frappe.get_doc("File", file_name)
-		if not signed_file.is_private:
-			frappe.throw(_("The signed e-CF XML must be private to generate its DGII QR."))
-		signed_content = signed_file.get_content()
-		expected_buyer_rnc = (
-			None
-			if str(ecf.ecf_type) in {"46", "47"} or ecf.buyer_foreign_id
-			else ecf.buyer_rnc
-		)
-		try:
-			validate_ecf_xml(
-				signed_content,
-				ecf.ecf_type,
-				ecf.encf,
-				expected_rnc_emisor=frappe.db.get_value("Company", ecf.company, "tax_id"),
-				expected_rnc_comprador=expected_buyer_rnc,
-				expected_issue_date=getdate(ecf.issue_date).strftime("%d-%m-%Y"),
-				expected_total=ecf.grand_total,
-			)
-			verify_xml_signature(signed_content)
-			data = extract_ecf_print_data(signed_content)
-			if data["ecf_type"] != str(ecf.ecf_type):
-				raise ValueError("El tipo de e-CF del XML no coincide con el documento.")
-			qr_url = build_dgii_qr_url(
-				ecf_type=data["ecf_type"],
-				environment=ecf.dgii_environment,
-				issuer_rnc=data["issuer"]["tax_id"],
-				buyer_rnc=data["buyer"]["tax_id"],
-				encf=data["encf"],
-				issue_date=data["issue_date"],
-				total=data["totals"].get("MontoTotal"),
-				signature_datetime=data["signature_datetime"],
-				security_code=data["security_code"],
-				currency=ecf.currency or "DOP",
-			)
-			qr_data_uri = _make_qr_svg_data_uri(qr_url)
-		except ValueError as error:
-			frappe.throw(_(str(error)), frappe.ValidationError)
-		return {
-			"qr_data_uri": qr_data_uri,
-			"security_code": data["security_code"],
-			"signature_datetime": data["signature_datetime"],
-		}
-
-	return None
-
-
-def _refresh_ecf_status_for_print(ecf):
-	"""Refresh a submitted e-CF's TrackId status before deciding whether to print its QR."""
-	status = ecf.get("dgii_status")
-	if status not in {"Enviado", "En proceso"} or not ecf.get("track_id"):
-		return status
-
-	ecf_name = ecf.get("name")
-	if not frappe.has_permission("ECF Document", "write", ecf_name):
-		return status
-
-	try:
-		result = _query_ecf_dgii_status(ecf_name)
-	except Exception:
-		return frappe.db.get_value("ECF Document", ecf_name, "dgii_status") or status
-
-	return (
-		(result or {}).get("status")
-		or frappe.db.get_value("ECF Document", ecf_name, "dgii_status")
-		or status
-	)
-
-
-def _query_ecf_dgii_status(ecf_name):
-	"""Call dgii_encf's existing, permission-checked TrackId status query."""
-	from dgii_encf.dgii_encf.doctype.ecf_document.ecf_document import query_dgii_status
-
-	return query_dgii_status(ecf_name)
+	return ecf_api.get_sales_invoice_qr(invoice_name)

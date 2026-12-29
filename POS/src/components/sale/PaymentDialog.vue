@@ -2446,7 +2446,11 @@ const showDgiiEcf = computed(() =>
 	),
 )
 const requiresDgiiTaxpayer = computed(() =>
-	shouldRequireDgiiTaxpayer(dgiiEcfType.value, props.grandTotal),
+	shouldRequireDgiiTaxpayer(
+		dgiiEcfType.value,
+		props.grandTotal,
+		dgiiEcfConfig.value?.buyer_identity_policy,
+	),
 )
 const isDgiiTaxpayerVerified = computed(() =>
 	verifyDgiiTaxpayer(dgiiTaxId.value, dgiiLookupResult.value),
@@ -2611,6 +2615,7 @@ function getDgiiPaymentData() {
 		grandTotal: props.grandTotal,
 		taxId: dgiiTaxId.value,
 		taxpayer: dgiiLookupResult.value,
+		buyerIdentityPolicy: dgiiEcfConfig.value?.buyer_identity_policy,
 	})
 	if (payload.dgii_ecf_type === "44") {
 		payload.dgii_ecf44_tax_adjustment = dgiiEcf44TaxAdjustment.value

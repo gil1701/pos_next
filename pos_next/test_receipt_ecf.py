@@ -5,13 +5,13 @@ import re
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from jinja2 import Environment
 from jinja2.utils import Namespace
 
 from pos_next.api.dgii import (
-	_refresh_ecf_status_for_print,
+	get_pos_invoice_ecf_qr,
 	get_pos_invoice_ecf_expiry_date,
 	get_pos_invoice_issuer_tax_id,
 )
@@ -462,16 +462,14 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("RNC emisor:</b> 101010101", rendered)
 		self.assertEqual(without_ecf, "")
 
-	def test_issuer_tax_id_lookup_reads_the_issuing_company_only_for_ecf(self):
-		invoice = SimpleNamespace(dgii_ecf_type="31", company="Compañía de Prueba")
-		invoice.get = lambda fieldname: getattr(invoice, fieldname, None)
-		fake_frappe = SimpleNamespace(
-			has_permission=lambda *args: True,
-			get_doc=lambda *args: invoice,
-			db=SimpleNamespace(get_value=lambda *args: "101010101"),
+	def test_issuer_tax_id_lookup_uses_central_ecf_metadata(self):
+		api = SimpleNamespace(
+			get_sales_invoice_receipt_metadata=Mock(return_value={"company_tax_id": "101010101"})
 		)
-		with patch("pos_next.api.dgii.frappe", fake_frappe):
+		with patch("pos_next.api.dgii._get_ecf_api", return_value=api):
 			self.assertEqual(get_pos_invoice_issuer_tax_id("ACC-SINV-1"), "101010101")
+
+		api.get_sales_invoice_receipt_metadata.assert_called_once_with("ACC-SINV-1")
 
 	def test_consumer_receipt_prints_ecf_without_buyer_name_or_tax_id(self):
 		html = self.render_details(
@@ -528,40 +526,21 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("RNC/Cédula:</b> 101010101", html)
 		self.assertNotIn("Vencimiento de secuencia:", html)
 
-	def test_expiry_lookup_uses_ecf_snapshot_and_formats_the_date(self):
-		fake_frappe = SimpleNamespace(
-			has_permission=lambda *args: True,
-			get_installed_apps=lambda: ["dgii_encf"],
-			get_meta=lambda doctype: SimpleNamespace(issingle=True, has_field=lambda fieldname: True),
-			db=SimpleNamespace(
-				exists=lambda *args: True,
-				get_value=lambda *args: "E310000000001",
-			),
-			get_all=lambda *args, **kwargs: [
-				{"sequence_expiry_date": "2028-12-31", "ecf_sequence": "SEQ-1"}
-			],
+	def test_expiry_lookup_uses_central_ecf_metadata(self):
+		api = SimpleNamespace(
+			get_sales_invoice_receipt_metadata=Mock(return_value={"sequence_expiry_date": "31-12-2028"})
 		)
-		with patch("pos_next.api.dgii.frappe", fake_frappe):
+		with patch("pos_next.api.dgii._get_ecf_api", return_value=api):
 			self.assertEqual(get_pos_invoice_ecf_expiry_date("ACC-SINV-1"), "31-12-2028")
 
-	def test_expiry_lookup_falls_back_to_the_linked_sequence(self):
-		fake_frappe = SimpleNamespace(
-			has_permission=lambda *args: True,
-			get_installed_apps=lambda: ["dgii_encf"],
-			get_meta=lambda doctype: SimpleNamespace(issingle=True, has_field=lambda fieldname: True),
-			db=SimpleNamespace(
-				exists=lambda *args: True,
-				get_value=lambda doctype, *args: {
-					"Sales Invoice": "E310000000001",
-					"ECF Sequence": "2029-01-31",
-				}.get(doctype),
-			),
-			get_all=lambda *args, **kwargs: [
-				{"sequence_expiry_date": None, "ecf_sequence": "SEQ-1"}
-			],
-		)
-		with patch("pos_next.api.dgii.frappe", fake_frappe):
-			self.assertEqual(get_pos_invoice_ecf_expiry_date("ACC-SINV-1"), "31-01-2029")
+		api.get_sales_invoice_receipt_metadata.assert_called_once_with("ACC-SINV-1")
+
+	def test_expiry_lookup_returns_none_when_central_metadata_has_no_expiry(self):
+		api = SimpleNamespace(get_sales_invoice_receipt_metadata=Mock(return_value={"sequence_expiry_date": None}))
+		with patch("pos_next.api.dgii._get_ecf_api", return_value=api):
+			self.assertIsNone(get_pos_invoice_ecf_expiry_date("ACC-SINV-1"))
+
+		api.get_sales_invoice_receipt_metadata.assert_called_once_with("ACC-SINV-1")
 
 	def test_fiscal_and_governmental_types_use_the_official_full_names(self):
 		credit_fiscal = self.render_details(dgii_ecf_type="31", tax_id="101010101")
@@ -588,50 +567,15 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("Código de seguridad:</strong> ABC123", html)
 		self.assertNotIn("<img", no_qr)
 
-	def test_print_status_refreshes_submitted_track_id_before_qr_lookup(self):
-		ecf = {"name": "E310000000001", "dgii_status": "Enviado", "track_id": "TRACK-1"}
-		fake_frappe = SimpleNamespace(
-			has_permission=lambda *args: True,
-			db=SimpleNamespace(get_value=lambda *args: "Aceptado"),
-		)
-		with (
-			patch("pos_next.api.dgii.frappe", fake_frappe),
-			patch("pos_next.api.dgii._query_ecf_dgii_status", return_value={"status": "Aceptado"}) as query,
-		):
-			status = _refresh_ecf_status_for_print(ecf)
+	def test_qr_lookup_delegates_to_the_central_dgii_api(self):
+		qr = {"qr_data_uri": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="}
+		api = SimpleNamespace(get_sales_invoice_qr=unittest.mock.Mock(return_value=qr))
 
-		self.assertEqual(status, "Aceptado")
-		query.assert_called_once_with(ecf["name"])
+		with patch("pos_next.api.dgii._get_ecf_api", return_value=api):
+			result = get_pos_invoice_ecf_qr("ACC-SINV-1")
 
-	def test_print_status_refresh_skips_accepted_or_unauthorized_documents(self):
-		accepted = {"name": "E310000000001", "dgii_status": "Aceptado", "track_id": "TRACK-1"}
-		pending = {"name": "E310000000002", "dgii_status": "Enviado", "track_id": "TRACK-2"}
-		fake_frappe = SimpleNamespace(
-			has_permission=lambda *args: False,
-			db=SimpleNamespace(get_value=lambda *args: "Enviado"),
-		)
-		with (
-			patch("pos_next.api.dgii.frappe", fake_frappe),
-			patch("pos_next.api.dgii._query_ecf_dgii_status") as query,
-		):
-			self.assertEqual(_refresh_ecf_status_for_print(accepted), "Aceptado")
-			self.assertEqual(_refresh_ecf_status_for_print(pending), "Enviado")
-
-		query.assert_not_called()
-
-	def test_print_status_refresh_failure_keeps_the_saved_status(self):
-		ecf = {"name": "E310000000001", "dgii_status": "Enviado", "track_id": "TRACK-1"}
-		fake_frappe = SimpleNamespace(
-			has_permission=lambda *args: True,
-			db=SimpleNamespace(get_value=lambda *args: "Enviado"),
-		)
-		with (
-			patch("pos_next.api.dgii.frappe", fake_frappe),
-			patch("pos_next.api.dgii._query_ecf_dgii_status", side_effect=TimeoutError),
-		):
-			status = _refresh_ecf_status_for_print(ecf)
-
-		self.assertEqual(status, "Enviado")
+		self.assertEqual(result, qr)
+		api.get_sales_invoice_qr.assert_called_once_with("ACC-SINV-1")
 
 	def test_non_ecf_invoice_keeps_generic_customer_line(self):
 		html = self.render_details()

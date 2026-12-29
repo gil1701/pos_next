@@ -78,11 +78,13 @@
   "section_break_security",
   "enable_session_lock",
   "session_lock_timeout",
-  "barcode_tab",
-  "barcode_rules",
   "section_break_erpnext_native",
+  "invoice_type",
   "invoice_fields",
-  "pos_search_fields"
+  "pos_search_fields",
+  "post_change_gl_entries",
+  "barcode_tab",
+  "barcode_rules"
  ],
  "fields": [
   {
@@ -602,6 +604,14 @@
    "label": "ERPNext POS Settings"
   },
   {
+   "default": "Sales Invoice",
+   "description": "ERPNext document type created by this POS profile.",
+   "fieldname": "invoice_type",
+   "fieldtype": "Select",
+   "label": "Invoice Type",
+   "options": "Sales Invoice\nPOS Invoice"
+  },
+  {
    "fieldname": "invoice_fields",
    "fieldtype": "Table",
    "label": "POS Additional Fields",
@@ -612,6 +622,15 @@
    "fieldtype": "Table",
    "label": "POS Search Fields",
    "options": "POS Search Fields"
+  },
+  {
+   "default": "0",
+   "description": "Compatibility field required by ERPNext's global POS Settings schema.",
+   "fieldname": "post_change_gl_entries",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Create Ledger Entries for Change Amount",
+   "options": "1"
   }
  ],
  "index_web_pages_for_search": 1,

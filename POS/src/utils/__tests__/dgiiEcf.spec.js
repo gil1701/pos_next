@@ -7,13 +7,24 @@ import {
 	requiresDgiiTaxpayer,
 } from "../dgiiEcf";
 
+const buyerIdentityPolicy = {
+	required_types: ["31", "44", "45"],
+	threshold_type: "32",
+	threshold_amount: "250000",
+	threshold_currency: "DOP",
+};
+
 describe("POS e-CF data", () => {
 	it("requires a verified taxpayer for credit fiscal and large consumer receipts", () => {
-		expect(requiresDgiiTaxpayer("31", 1)).toBe(true);
-		expect(requiresDgiiTaxpayer("44", 1)).toBe(true);
-		expect(requiresDgiiTaxpayer("45", 1)).toBe(true);
-		expect(requiresDgiiTaxpayer("32", 249999.99)).toBe(false);
-		expect(requiresDgiiTaxpayer("32", 250000)).toBe(true);
+		expect(requiresDgiiTaxpayer("31", 1, buyerIdentityPolicy)).toBe(true);
+		expect(requiresDgiiTaxpayer("44", 1, buyerIdentityPolicy)).toBe(true);
+		expect(requiresDgiiTaxpayer("45", 1, buyerIdentityPolicy)).toBe(true);
+		expect(requiresDgiiTaxpayer("32", 249999.99, buyerIdentityPolicy)).toBe(false);
+		expect(requiresDgiiTaxpayer("32", 250000, buyerIdentityPolicy)).toBe(true);
+	});
+
+	it("requires an online taxpayer check when the server policy is missing", () => {
+		expect(requiresDgiiTaxpayer("32", 1, null)).toBe(true);
 	});
 
 	it("forwards selected special-regime and governmental receipt types", () => {
@@ -23,6 +34,7 @@ describe("POS e-CF data", () => {
 					enabled: true,
 					ecfType,
 					grandTotal: 100,
+					buyerIdentityPolicy,
 					taxId: "101-01010-1",
 					taxpayer: { found: true, active: true, tax_id: "101010101" },
 				})
@@ -77,13 +89,21 @@ describe("POS e-CF data", () => {
 
 	it("includes the type for every e-CF sale and only forwards verified required ids", () => {
 		expect(
-			buildPosEcfPayload({ enabled: true, ecfType: "32", grandTotal: 100, taxId: "", taxpayer: null })
+			buildPosEcfPayload({
+				enabled: true,
+				ecfType: "32",
+				grandTotal: 100,
+				buyerIdentityPolicy,
+				taxId: "",
+				taxpayer: null,
+			})
 		).toEqual({ dgii_ecf_type: "32" });
 		expect(
 			buildPosEcfPayload({
 				enabled: true,
 				ecfType: "31",
 				grandTotal: 100,
+				buyerIdentityPolicy,
 				taxId: "101-01010-1",
 				taxpayer: { found: true, active: true, tax_id: "101010101" },
 			})

@@ -1,15 +1,16 @@
-export const DGII_RFCE_TAXPAYER_THRESHOLD = 250000;
-export const DGII_ECF_TYPES_REQUIRING_TAXPAYER = ["31", "44", "45"];
-
 export function normalizeDgiiTaxId(value) {
 	return String(value || "").replace(/[^0-9]/g, "");
 }
 
-export function requiresDgiiTaxpayer(ecfType, grandTotal) {
+export function requiresDgiiTaxpayer(ecfType, grandTotal, buyerIdentityPolicy) {
 	const type = String(ecfType);
+	if (!buyerIdentityPolicy || !Array.isArray(buyerIdentityPolicy.required_types)) return true;
+	if (buyerIdentityPolicy.required_types.map(String).includes(type)) return true;
+	const threshold = Number(buyerIdentityPolicy.threshold_amount);
 	return (
-		DGII_ECF_TYPES_REQUIRING_TAXPAYER.includes(type) ||
-		(type === "32" && Number(grandTotal || 0) >= DGII_RFCE_TAXPAYER_THRESHOLD)
+		type === String(buyerIdentityPolicy.threshold_type || "") &&
+		Number.isFinite(threshold) &&
+		Number(grandTotal || 0) >= threshold
 	);
 }
 
@@ -37,12 +38,19 @@ export async function lookupVerifiedDgiiTaxpayer(taxId, lookup) {
 	};
 }
 
-export function buildPosEcfPayload({ enabled, ecfType, grandTotal, taxId, taxpayer }) {
+export function buildPosEcfPayload({
+	enabled,
+	ecfType,
+	grandTotal,
+	taxId,
+	taxpayer,
+	buyerIdentityPolicy,
+}) {
 	if (!enabled) return {};
 
 	const payload = { dgii_ecf_type: String(ecfType || "32") };
 	if (
-		requiresDgiiTaxpayer(payload.dgii_ecf_type, grandTotal) &&
+		requiresDgiiTaxpayer(payload.dgii_ecf_type, grandTotal, buyerIdentityPolicy) &&
 		isDgiiTaxpayerVerified(taxId, taxpayer)
 	) {
 		payload.dgii_customer_tax_id = normalizeDgiiTaxId(taxId);

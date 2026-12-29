@@ -157,9 +157,6 @@ class CustomSalesInvoice(SalesInvoice):
 
 		sync_return_loyalty_program(self)
 		result = super().on_submit()
-		from pos_next.api.dgii_payments import reconcile_pos_ecf_outstanding_after_submit
-
-		reconcile_pos_ecf_outstanding_after_submit(self)
 		return result
 
 	def _ensure_pos_customer(self):

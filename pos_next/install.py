@@ -615,17 +615,18 @@ def log_message(message, level="info", indent=0):
 def reclaim_pos_settings_doctype(quiet=False):
 	"""Reclaim the `POS Settings` DocType from ERPNext.
 
-	ERPNext ships a Single `POS Settings` (module Accounts) with only
-	`invoice_fields` and `pos_search_fields`. POS Next ships its own
-	non-Single `POS Settings` (module POS Next) with per-profile config
-	and a `barcode_rules` child table. Because ERPNext is in our
-	`required_apps` its doctype sync runs after ours during `bench
-	migrate`, so its JSON wins on disk unless we re-install our version
-	after both apps have finished syncing.
+	ERPNext ships a Single `POS Settings` (module Accounts) with
+	`invoice_fields`, `pos_search_fields`, `invoice_type` and
+	`post_change_gl_entries`. POS Next ships its own non-Single `POS Settings`
+	(module POS Next) with per-profile config and a `barcode_rules` child table.
+	The POS Next schema mirrors the native fields used by ERPNext's POS client.
+	Because ERPNext is in our `required_apps`, its doctype sync runs after ours
+	during `bench migrate`, so its JSON wins on disk unless we re-install our
+	version after both apps have finished syncing.
 
 	Runs from `after_migrate`. Idempotent: if the live doctype already
-	belongs to POS Next (module == 'POS Next' and not Single), exits
-	without touching anything.
+	belongs to POS Next (module == 'POS Next' and not Single), it synchronizes
+	the current schema without deleting the profile settings table.
 	"""
 	if not frappe.db.exists("DocType", "POS Settings"):
 		if not quiet:
@@ -633,17 +634,17 @@ def reclaim_pos_settings_doctype(quiet=False):
 		return
 
 	row = frappe.db.get_value("DocType", "POS Settings", ["module", "issingle"], as_dict=True)
-	if row and row.module == "POS Next" and not row.issingle:
+	already_owned = row and row.module == "POS Next" and not row.issingle
+	if already_owned:
 		if not quiet:
-			log_message("POS Settings already owned by POS Next, nothing to reclaim", level="info")
-		return
-	if not row or not is_legacy_erpnext_pos_settings(row.module, row.issingle):
+			log_message("POS Settings already owned by POS Next; syncing its schema", level="info")
+	elif not row or not is_legacy_erpnext_pos_settings(row.module, row.issingle):
 		frappe.throw(
 			"Refusing to replace POS Settings because its metadata does not match the expected ERPNext Single DocType. "
 			"Review the DocType ownership before migrating."
 		)
 
-	if not quiet:
+	if not already_owned and not quiet:
 		log_message(
 			f"Reclaiming POS Settings DocType (was module={row.module if row else '?'}, "
 			f"issingle={row.issingle if row else '?'})",
@@ -651,22 +652,25 @@ def reclaim_pos_settings_doctype(quiet=False):
 		)
 
 	try:
-		# Commit any open transaction first — DROP TABLE is DDL and would
-		# otherwise trigger ImplicitCommitError under Frappe's safety check.
-		frappe.db.commit()
-		frappe.db.sql("DROP TABLE IF EXISTS `tabPOS Settings`")
-		frappe.db.commit()
-		# Preserve ERPNext's native singleton values so they are restored when
-		# its POS Settings DocType is synced again after POS Next is uninstalled.
-		frappe.db.sql("DELETE FROM `tabDocField` WHERE parent = 'POS Settings'")
-		frappe.db.sql("DELETE FROM `tabDocPerm` WHERE parent = 'POS Settings'")
-		frappe.db.sql("DELETE FROM `tabDocType` WHERE name = 'POS Settings'")
-		frappe.db.commit()
-		log_message("Dropped legacy POS Settings meta + table", level="info", indent=1)
+		if not already_owned:
+			# ERPNext's Single DocType stores values in tabSingles; retain the
+			# separate POS Next table, which holds per-profile settings.
+			frappe.db.commit()
+			# Preserve ERPNext's native singleton values so they are restored when
+			# its POS Settings DocType is synced again after POS Next is uninstalled.
+			frappe.db.sql("DELETE FROM `tabDocField` WHERE parent = 'POS Settings'")
+			frappe.db.sql("DELETE FROM `tabDocPerm` WHERE parent = 'POS Settings'")
+			frappe.db.sql("DELETE FROM `tabDocType` WHERE name = 'POS Settings'")
+			frappe.db.commit()
+			log_message(
+				"Removed ERPNext POS Settings metadata; retained POS Next profile data",
+				level="info",
+				indent=1,
+			)
 	except Exception:
 		frappe.log_error(
 			title="POS Settings Reclaim Error",
-			message="Failed to drop legacy POS Settings\n\n" + frappe.get_traceback(),
+			message="Failed to reclaim POS Settings metadata\n\n" + frappe.get_traceback(),
 		)
 		raise
 

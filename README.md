@@ -535,6 +535,14 @@ Coming soon:
 
 </div>
 
+## Integración e-CF con `dgii_encf`
+
+La emisión electrónica requiere que `dgii_encf` esté instalada como app opcional en el mismo sitio Frappe. POSNext conserva la interfaz de caja, la creación de `Sales Invoice`, el perfil y la experiencia local de clientes/padrón; la secuencia, tipos permitidos, validación fiscal, referencias de notas, XML, firma, transmisión, estado DGII, QR y clasificación fiscal del pago son responsabilidad de `dgii_encf`.
+
+El backend de POSNext llama la API Python versionada `dgii_encf.dgii_encf.api.v1`; no consulta ni modifica `ECF Sequence` o `ECF Document` por su cuenta. Las capacidades informan tipo disponible y vigencia, no reservan ni exponen el próximo e-NCF. La factura conserva el flujo nativo de ERPNext y el hook fiscal de `dgii_encf` genera el comprobante una sola vez. Si `dgii_encf` falta o su API no está disponible, las funciones generales de POS siguen operando, pero no se emite e-CF; no se debe eludir el control ni escribir el e-NCF directamente.
+
+Para actualizar un sitio con ambas apps, despliega primero `dgii_encf` y después una versión compatible de POSNext; compila los assets POSNext tras cambiar su interfaz. Ambas apps deben usar el mismo contrato API v1. Ninguna prueba de integración debe consumir secuencias reales ni transmitir e-CF a DGII.
+
 ## Localización y formatos de impresión
 
 POS Next permite seleccionar el idioma de la interfaz desde el selector de idioma. La preferencia se guarda en el navegador. El recibo generado localmente por el frontend usa esa preferencia y recurre al idioma de Frappe y finalmente al inglés si no existe; los formatos de impresión del servidor incluidos por POS Next tienen sus etiquetas principales escritas directamente en español para que no dependan del catálogo de traducciones de Frappe.
@@ -680,6 +688,8 @@ python3 -m unittest pos_next.test_dgii_registry pos_next.test_dgii_registry_sync
 ### Requisito de `dgii_encf` y activación desde POS Settings
 
 La emisión electrónica de POS Next requiere que `dgii_encf` esté instalada y migrada en el mismo sitio ERPNext. En **POS Settings**, pulsa **Verify dgii_encf**: el servidor comprueba tanto la instalación como el estado global de facturación electrónica en `ECF Settings` para la empresa del perfil. Solo si ambos requisitos están activos se permite habilitar **Enable Electronic Invoicing (DGII)**; la comprobación también se ejecuta al abrir los ajustes. Si `ECF Settings` está pausado o no existe para esa empresa, la pantalla muestra el motivo y el backend rechaza una activación nueva, incluso por API o desde el formulario de Desk.
+
+La metadata por perfil de POS Next también conserva los campos `invoice_type` y `post_change_gl_entries` del esquema nativo de ERPNext (con tipo, opciones y valor predeterminado correspondientes). Se mantienen ocultos en el formulario de perfil: ERPNext los consulta como ajustes globales en `tabSingles`, no como opciones por perfil. El hook de migración vuelve a sincronizar la metadata sin eliminar la tabla de configuraciones POS Next.
 
 Durante `after_install`, `after_sync` y `after_migrate`, POS Next revisa la dependencia. Si `dgii_encf` no está instalada, desactiva únicamente `enable_electronic_invoicing` en los registros de `POS Settings` existentes; los registros nuevos tienen el ajuste apagado por defecto. Una instalación posterior de `dgii_encf` no activa e-CF automáticamente: verifica de nuevo desde POS Settings y habilítalo explícitamente. Si la app está instalada pero aún no migrada, ejecuta `bench --site <sitio> migrate` antes de activar o emitir.
 

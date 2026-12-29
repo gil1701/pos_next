@@ -186,9 +186,6 @@ doc_events = {
 		],
 		"after_insert": "pos_next.realtime_events.emit_invoice_created_event",
 	},
-	"ECF Document": {
-		"before_validate": "pos_next.api.credit_notes.prepare_ecf_credit_note_document",
-	},
 	"POS Profile": {"on_update": "pos_next.realtime_events.emit_pos_profile_updated_event"},
 	"Sales Person": {
 		"validate": "pos_next.pos_next.utils.sales_person_commission.validate_sales_person_commission_tables"
