@@ -11,13 +11,16 @@ function escapeHtml(value) {
 	});
 }
 
-function getTaxLabel(tax, translate) {
-	const label = tax?.description || tax?.account_head || translate("Tax");
-	const rate = Number.parseFloat(tax?.rate);
+function getTaxBaseLabel(label) {
+	const normalized = String(label || "").trim();
+	return normalized.replace(/\s*(?:@\s*)?\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?\s*$/, "").trim() || normalized;
+}
+
+function getTaxLabel(tax, translate, rateValue = tax?.rate) {
+	const label = getTaxBaseLabel(tax?.description || tax?.account_head || translate("Tax"));
+	const rate = Number.parseFloat(rateValue);
 	const suffix =
-		Number.isFinite(rate) && rate !== 0 && tax?.charge_type !== "Actual" && !String(label).includes("%")
-			? ` @ (${rate}%)`
-			: "";
+		Number.isFinite(rate) && rate !== 0 && tax?.charge_type !== "Actual" ? ` @ (${rate}%)` : "";
 	return `${label}${suffix}`;
 }
 
@@ -40,12 +43,38 @@ function getTaxAmount(detail) {
 	return Number.parseFloat(detail) || 0;
 }
 
+function getTaxRate(detail) {
+	if (Array.isArray(detail)) return Number.parseFloat(detail[0]) || 0;
+	if (detail && typeof detail === "object") {
+		return Number.parseFloat(detail.rate ?? detail.tax_rate) || 0;
+	}
+	return 0;
+}
+
 function getItemTaxBase(item) {
 	const amount = Number.parseFloat(item?.amount);
 	if (Number.isFinite(amount) && amount !== 0) return Math.abs(amount);
 	const quantity = Number.parseFloat(item?.qty ?? item?.quantity) || 0;
 	const rate = Number.parseFloat(item?.rate ?? item?.price_list_rate) || 0;
 	return Math.abs(quantity * rate);
+}
+
+function getItemTaxRate(item, accountHead) {
+	const rates = parseTaxDetails(item?.item_tax_rate);
+	const match = Object.entries(rates || {}).find(
+		([account]) => String(account).toLocaleLowerCase() === String(accountHead || "").toLocaleLowerCase()
+	);
+	return match ? Number.parseFloat(match[1]) || 0 : 0;
+}
+
+function addGroupedTax(groupedTaxes, tax, translate, rateValue, amount) {
+	const rate = Number.parseFloat(rateValue);
+	const hasRate = Number.isFinite(rate) && rate !== 0 && tax?.charge_type !== "Actual";
+	const label = getTaxLabel(tax, translate, hasRate ? rate : undefined);
+	const groupKey = `${label.toLocaleLowerCase()}|${hasRate ? rate : ""}`;
+	const group = groupedTaxes.get(groupKey) || { label, amount: 0 };
+	group.amount += Number.parseFloat(amount) || 0;
+	groupedTaxes.set(groupKey, group);
 }
 
 function allocateTaxAmount(amounts, indexes, amount, weightForIndex) {
@@ -121,6 +150,7 @@ export function getReceiptItemTaxAmounts(invoiceData) {
 /** Build the receipt's grouped tax lines and three-column subtotal. */
 export function buildReceiptTaxBreakdown(invoiceData, translate, formatCurrency) {
 	const positiveCreditNote = invoiceData?.is_return && String(invoiceData?.dgii_ecf_type) === "34";
+	const items = Array.isArray(invoiceData?.items) ? invoiceData.items : [];
 	const taxes = Array.isArray(invoiceData?.taxes) ? invoiceData.taxes : [];
 	const itemTaxes = getReceiptItemTaxAmounts(invoiceData);
 	const itemTaxTotal = itemTaxes.reduce((sum, amount) => sum + amount, 0);
@@ -134,13 +164,44 @@ export function buildReceiptTaxBreakdown(invoiceData, translate, formatCurrency)
 	const rowsWithAmounts = taxes.filter((tax) => Number.parseFloat(tax?.tax_amount));
 	const groupedTaxes = new Map();
 	rowsWithAmounts.forEach((tax) => {
-		const label = tax?.description || tax?.account_head || translate("Tax");
-		const rate = Number.parseFloat(tax?.rate);
-		const hasRate = Number.isFinite(rate) && rate !== 0 && tax?.charge_type !== "Actual";
-		const groupKey = `${String(label).trim().toLocaleLowerCase()}|${hasRate ? rate : ""}`;
-		const group = groupedTaxes.get(groupKey) || { label: getTaxLabel(tax, translate), amount: 0 };
-		group.amount += Number.parseFloat(tax.tax_amount) || 0;
-		groupedTaxes.set(groupKey, group);
+		const details = parseTaxDetails(tax?.item_wise_tax_detail);
+		const detailEntries = Object.entries(details || {});
+		if (detailEntries.length) {
+			detailEntries.forEach(([key, detail]) => {
+				const item = items.find((row) => row?.name === key || row?.item_code === key);
+				const rate =
+					getTaxRate(detail) ||
+					(item && tax?.account_head ? getItemTaxRate(item, tax.account_head) : 0) ||
+					tax?.rate;
+				addGroupedTax(groupedTaxes, tax, translate, rate, getTaxAmount(detail));
+			});
+			return;
+		}
+
+		const taxAmount = Number.parseFloat(tax?.tax_amount) || 0;
+		if (tax?.account_head && tax?.charge_type !== "Actual") {
+			const weightsByRate = new Map();
+			items.forEach((item) => {
+				const rate = getItemTaxRate(item, tax.account_head);
+				if (!rate) return;
+				const weight = getItemTaxBase(item) * Math.abs(rate);
+				if (weight) weightsByRate.set(rate, (weightsByRate.get(rate) || 0) + weight);
+			});
+			const totalWeight = [...weightsByRate.values()].reduce((sum, weight) => sum + weight, 0);
+			if (totalWeight) {
+				let allocated = 0;
+				[...weightsByRate.entries()].forEach(([rate, weight], index, groups) => {
+					const amount =
+						index === groups.length - 1
+							? taxAmount - allocated
+							: Math.round((taxAmount * weight * 100) / totalWeight) / 100;
+					allocated += amount;
+					addGroupedTax(groupedTaxes, tax, translate, rate, amount);
+				});
+				return;
+			}
+		}
+		addGroupedTax(groupedTaxes, tax, translate, tax?.rate, taxAmount);
 	});
 	const taxLines = [...groupedTaxes.values()]
 		.filter((group) => group.amount)

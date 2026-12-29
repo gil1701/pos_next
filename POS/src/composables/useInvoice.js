@@ -8,6 +8,7 @@ import { SKIPPED, SkipIfBusyMutex } from "@/utils/mutex";
 import { call } from "@/utils/apiWrapper";
 import { logger } from "@/utils/logger";
 import { roundCurrency } from "@/utils/currency";
+import { resolveItemTaxRate } from "@/utils/itemTaxRates";
 import { fnfLockedDiscountAmount } from "@/utils/friendsAndFamily";
 import { preCouponLineDiscount } from "@/utils/couponLines";
 import { createSubmitRequestTracker, isSubmitTimeoutError } from "@/utils/submitRequestId";
@@ -670,19 +671,7 @@ export function useInvoice() {
 					taxRule.charge_type === "On Net Total" ||
 					taxRule.charge_type === "On Previous Row Total"
 				) {
-					const hasItemRate =
-						itemTaxRates &&
-						Object.prototype.hasOwnProperty.call(itemTaxRates, taxRule.account_head);
-					const configuredRate = hasItemRate ? itemTaxRates[taxRule.account_head] : taxRule.rate;
-					const isNotApplicable =
-						typeof configuredRate === "string" &&
-						configuredRate.toLowerCase() === "not applicable";
-					const parsedRate = Number.parseFloat(configuredRate);
-					totalRate += isNotApplicable
-						? 0
-						: Number.isFinite(parsedRate)
-							? parsedRate
-							: Number.parseFloat(taxRule.rate) || 0;
+					totalRate += resolveItemTaxRate(itemTaxRates, taxRule.account_head, taxRule.rate);
 				}
 			}
 		}

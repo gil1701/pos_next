@@ -179,6 +179,21 @@ describe("QuotationManagement", () => {
 		expect(features).toContain("width=800")
 	})
 
+	it("opens the native ERPNext quotation form from the list without opening details", async () => {
+		const editWindow = {}
+		const openSpy = vi.spyOn(window, "open").mockReturnValue(editWindow)
+		mountScreen()
+		await flushPromises()
+
+		await dialogElement('[data-testid="quotation-edit-QTN-0001"]').trigger("click")
+
+		expect(openSpy).toHaveBeenCalledWith("/app/quotation/QTN-0001", "_blank")
+		expect(callMock).not.toHaveBeenCalledWith(
+			"pos_next.api.quotations.get_quotation_detail",
+			expect.anything(),
+		)
+	})
+
 	it("shows an error when the browser blocks the print window", async () => {
 		vi.spyOn(window, "open").mockReturnValue(null)
 		mountScreen()
@@ -239,6 +254,56 @@ describe("QuotationManagement", () => {
 		expect(callMock).toHaveBeenCalledWith(
 			"pos_next.api.quotations.delete_quotation",
 			{ quotation_name: "QTN-0001", pos_profile: "POS Profile" },
+		)
+		expect(
+			dialogElement('[data-testid="quotation-management"]').text(),
+		).toContain("No available quotations")
+	})
+
+	it("does not delete a quotation from the list unless the user confirms", async () => {
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false)
+		mountScreen()
+		await flushPromises()
+
+		await dialogElement('[data-testid="quotation-delete-QTN-0001"]').trigger("click")
+
+		expect(confirmSpy).toHaveBeenCalledWith(
+			"Delete quotation QTN-0001? It will be cancelled and retained in ERPNext for audit.",
+		)
+		expect(callMock).not.toHaveBeenCalledWith(
+			"pos_next.api.quotations.delete_quotation",
+			expect.anything(),
+		)
+		expect(callMock).not.toHaveBeenCalledWith(
+			"pos_next.api.quotations.get_quotation_detail",
+			expect.anything(),
+		)
+	})
+
+	it("deletes a quotation from the list and refreshes without opening details", async () => {
+		vi.spyOn(window, "confirm").mockReturnValue(true)
+		let quotationDeleted = false
+		callMock.mockImplementation((method) => {
+			if (method.endsWith("get_quotation_detail")) return Promise.resolve(quotationDetail)
+			if (method.endsWith("delete_quotation")) {
+				quotationDeleted = true
+				return Promise.resolve({ name: quotationRow.name, status: "Cancelled" })
+			}
+			return Promise.resolve(quotationDeleted ? [] : [quotationRow])
+		})
+		mountScreen()
+		await flushPromises()
+
+		await dialogElement('[data-testid="quotation-delete-QTN-0001"]').trigger("click")
+		await flushPromises()
+
+		expect(callMock).toHaveBeenCalledWith(
+			"pos_next.api.quotations.delete_quotation",
+			{ quotation_name: "QTN-0001", pos_profile: "POS Profile" },
+		)
+		expect(callMock).not.toHaveBeenCalledWith(
+			"pos_next.api.quotations.get_quotation_detail",
+			expect.anything(),
 		)
 		expect(
 			dialogElement('[data-testid="quotation-management"]').text(),

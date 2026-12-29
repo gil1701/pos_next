@@ -12,6 +12,13 @@
 {%- if " @ " in label -%}
 {%- set label = label.split(" @ ", 1)[0]|trim -%}
 {%- endif -%}
+{%- set label_parts = label.split() -%}
+{%- if label_parts and label_parts[-1]|replace("(", "")|replace(")", "")|trim|last == "%" -%}
+{%- set label = label_parts[:-1]|join(" ")|trim -%}
+{%- endif -%}
+{%- if not label -%}
+{%- set label = "Impuesto" -%}
+{%- endif -%}
 {%- set item_tax_details = json.loads(tax.item_wise_tax_detail or "{}") -%}
 {%- set has_item_tax_details = namespace(value=false) -%}
 {%- if item_tax_details is mapping and item_tax_details -%}
@@ -117,10 +124,10 @@
 {%- endfor -%}
 {%- set total_taxes = doc.total_taxes_and_charges or tax_rows.total -%}
 {%- if total_taxes or tax_rows.has_amount -%}
-<div class="row subtotal-row" style="font-size: 11px; font-weight: bold; display: table; table-layout: fixed; width: 100%;">
-	<span>Subtotal:</span>
-	<span>{{ currency_symbol }} {{ "{:,.2f}".format(_pos_next_item_tax_total.amount|abs if positive_credit_note else _pos_next_item_tax_total.amount) }}</span>
-	<span>{{ currency_symbol }} {{ "{:,.2f}".format((doc.grand_total - total_taxes)|abs if positive_credit_note else (doc.grand_total - total_taxes)) }}</span>
+<div class="row subtotal-row" style="font-size: 11px; font-weight: bold; display: table; table-layout: fixed; border-collapse: collapse; width: 100%;">
+	<span style="display: table-cell; width: 46%; text-align: left;">Subtotal:</span>
+	<span style="display: table-cell; width: 27%; padding-left: 8px; text-align: right; white-space: nowrap;">{{ currency_symbol }} {{ "{:,.2f}".format(_pos_next_item_tax_total.amount|abs if positive_credit_note else _pos_next_item_tax_total.amount) }}</span>
+	<span style="display: table-cell; width: 27%; padding-left: 8px; text-align: right; white-space: nowrap;">{{ currency_symbol }} {{ "{:,.2f}".format((doc.grand_total - total_taxes)|abs if positive_credit_note else (doc.grand_total - total_taxes)) }}</span>
 </div>
 {%- for group in tax_rows.groups.values() -%}
 <div class="row" style="font-size: 11px;">

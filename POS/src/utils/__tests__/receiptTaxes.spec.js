@@ -95,6 +95,51 @@ describe("receipt tax breakdown", () => {
 		expect(html).toContain('class="total-row total-tax-row"');
 	});
 
+	it("splits a combined tax row using item rates and replaces its stale label rate", () => {
+		const html = buildReceiptTaxBreakdown(
+			{
+				grand_total: 8350,
+				total_taxes_and_charges: 850,
+				items: [
+					{
+						name: "item-0",
+						item_code: "PROD-0",
+						amount: 2500,
+						item_tax_rate: JSON.stringify({ "ITBIS - OPSO": 0 }),
+					},
+					{
+						name: "item-18",
+						item_code: "PROD-18",
+						amount: 2500,
+						item_tax_rate: JSON.stringify({ "ITBIS - OPSO": 18 }),
+					},
+					{
+						name: "item-16",
+						item_code: "PROD-16",
+						amount: 2500,
+						item_tax_rate: JSON.stringify({ "ITBIS - OPSO": 16 }),
+					},
+				],
+				taxes: [
+					{
+						description: "ITBIS 18%",
+						account_head: "ITBIS - OPSO",
+						rate: 18,
+						charge_type: "On Net Total",
+						tax_amount: 850,
+					},
+				],
+			},
+			translate,
+			formatCurrency
+		);
+
+		expect(html).toContain("ITBIS @ (18%):</span><span>$450.00");
+		expect(html).toContain("ITBIS @ (16%):</span><span>$400.00");
+		expect(html).not.toContain("ITBIS 18%:");
+		expect(html).toContain("Total impuestos:</span><span>$850.00");
+	});
+
 	it("prints credit-note ITBIS and other taxes as positive amounts when the aggregate is zero", () => {
 		const html = buildReceiptTaxBreakdown(
 			{

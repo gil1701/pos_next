@@ -341,6 +341,7 @@ def _inject_receipt_ecf_details(
 	receipt_item_taxes=None,
 ):
 	"""Inject conditional e-CF details, item taxes, tax breakdown, item codes and QR."""
+	html = _inject_receipt_print_title(html)
 	html = html.replace(
 		'<div style="font-size: 8px; color: #888;">Desarrollado por POS Next</div>',
 		"",
@@ -355,9 +356,9 @@ def _inject_receipt_ecf_details(
 		aligned_columns = """\n<style>
 	/* POS Next aligned receipt columns */
 	.row > span { display: table-cell; vertical-align: middle; }
-	.row.item-details > span:first-child { width: 50%; text-align: left; }
-	.row.item-details > span:nth-child(2) { width: 20%; text-align: right; white-space: nowrap; }
-	.row.item-details > span:nth-child(3) { width: 30%; text-align: right; white-space: nowrap; }
+	.row.item-details > span:first-child { width: 48%; text-align: left; }
+	.row.item-details > span:nth-child(2) { width: 22%; text-align: right; white-space: nowrap; }
+	.row.item-details > span:nth-child(3) { width: 30%; padding-left: 12px; text-align: right; white-space: nowrap; }
 	.row.subtotal-row > span:first-child { width: 40%; text-align: left; }
 	.row.subtotal-row > span:nth-child(2) { width: 30%; text-align: right; white-space: nowrap; }
 	.row.subtotal-row > span:nth-child(3) { width: 30%; text-align: right; white-space: nowrap; }
@@ -533,6 +534,25 @@ def _inject_receipt_ecf_details(
 		html = html[:item_name_end] + "\n" + receipt_item_code.strip() + html[item_name_end:]
 
 	return html
+
+
+def _inject_receipt_print_title(html):
+	"""Set the print-view title so browser PDF dialogs suggest the invoice number."""
+	marker = "<!-- POS Next print title -->"
+	if marker in html:
+		return html
+
+	print_title = '''<!-- POS Next print title -->
+<span id="pos-next-print-filename" data-filename="{{ (doc.dgii_encf or doc.dgii_generated_encf or doc.encf or doc.name or 'invoice')|e }}" hidden></span>
+<script>
+(function () {
+	var filenameElement = document.getElementById("pos-next-print-filename");
+	var filename = filenameElement && filenameElement.getAttribute("data-filename");
+	if (filename) document.title = filename;
+})();
+</script>
+'''
+	return print_title + html
 
 
 def setup_default_print_format(quiet=False):

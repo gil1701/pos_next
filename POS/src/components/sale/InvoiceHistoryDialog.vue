@@ -103,6 +103,12 @@
 										{{ __(invoice.status) }}
 									</span>
 								</div>
+								<p
+									v-if="invoice.encf"
+									class="text-xs font-medium text-indigo-700 text-start mb-1"
+								>
+									{{ __("e-NCF") }}: {{ invoice.encf }}
+								</p>
 								<p class="text-xs text-gray-600 text-start">
 									{{ invoice.customer_name }}
 								</p>

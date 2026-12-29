@@ -13,9 +13,10 @@ from jinja2.utils import Namespace
 from pos_next.api.dgii import (
 	get_pos_invoice_ecf_qr,
 	get_pos_invoice_ecf_expiry_date,
+	get_pos_invoice_ecf_number,
 	get_pos_invoice_issuer_tax_id,
 )
-from pos_next.install import _inject_receipt_ecf_details
+from pos_next.install import _inject_receipt_ecf_details, _inject_receipt_print_title
 
 APP_ROOT = Path(__file__).resolve().parent
 RECEIPT_PATH = APP_ROOT / "pos_next" / "print_format" / "pos_next_receipt" / "pos_next_receipt.json"
@@ -104,10 +105,13 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertEqual(html.count("<!-- POS Next item code -->"), 1)
 		self.assertEqual(html.count("<!-- POS Next item tax -->"), 2)
 		self.assertIn("<!-- POS Next item tax total -->", html)
+		self.assertIn("<!-- POS Next print title -->", html)
+		self.assertIn("document.title = filename", html)
 		self.assertIn("border-top: 2px solid #000", html)
 		self.assertNotIn("display: grid", html)
 		self.assertIn("/* POS Next aligned receipt columns */", html)
 		self.assertIn(".item-details > span:nth-child(2)", html)
+		self.assertIn(".row.item-details > span:nth-child(3) { width: 30%; padding-left: 12px;", html)
 		self.assertIn('style="display: table; table-layout: fixed; width: 100%;"', html)
 		self.assertNotIn("Desarrollado por POS Next", html)
 		self.assertLess(
@@ -131,6 +135,32 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			),
 			html,
 		)
+
+	def test_print_title_uses_ecf_number_and_falls_back_to_invoice_name(self):
+		html = _inject_receipt_print_title("<main>receipt</main>")
+		template_source = html.split("<!-- POS Next print title -->", 1)[1]
+		template_source = template_source.split("<main>", 1)[0]
+		template = self.environment.from_string(template_source)
+
+		ecf_rendered = template.render(
+			doc=SimpleNamespace(
+				dgii_encf="E320000000061",
+				dgii_generated_encf="",
+				encf="",
+				name="ACC-SINV-2026-00012",
+			)
+		)
+		fallback_rendered = template.render(
+			doc=SimpleNamespace(
+				dgii_encf="",
+				dgii_generated_encf="",
+				encf="",
+				name="ACC-SINV-2026-00012",
+			)
+		)
+
+		self.assertIn('data-filename="E320000000061"', ecf_rendered)
+		self.assertIn('data-filename="ACC-SINV-2026-00012"', fallback_rendered)
 
 	def test_tax_template_groups_amounts_by_description_and_rate(self):
 		template = self.environment.from_string(self.taxes_template)
@@ -177,6 +207,8 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("$ 100.00", rendered)
 		self.assertEqual(rendered.count("ITBIS @ (18%):"), 1)
 		self.assertIn('class="row subtotal-row" style="font-size: 11px; font-weight: bold;', rendered)
+		self.assertIn('width: 46%; text-align: left;', rendered)
+		self.assertIn('padding-left: 8px; text-align: right; white-space: nowrap;', rendered)
 
 	def test_tax_template_splits_item_wise_tax_details_by_rate(self):
 		rendered = self.environment.from_string(self.taxes_template).render(
@@ -243,6 +275,52 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertRegex(rendered, r"ITBIS @ \(16%\):</span>\s*<span>\$ 368\.00")
 		self.assertRegex(rendered, r"ITBIS @ \(18%\):</span>\s*<span>\$ 900\.00")
 		self.assertNotIn("ITBIS @ 16.0", rendered)
+
+	def test_tax_template_replaces_stale_percentage_in_description(self):
+		rendered = self.environment.from_string(self.taxes_template).render(
+			doc=SimpleNamespace(
+				is_return=False,
+				dgii_ecf_type="",
+				grand_total=8350,
+				total_taxes_and_charges=850,
+				taxes=[
+					{
+						"description": "ITBIS 18%",
+						"account_head": "ITBIS - OPSO",
+						"rate": 18,
+						"charge_type": "On Net Total",
+						"tax_amount": 850,
+					}
+				],
+				items=[
+					{
+						"name": "item-0",
+						"item_code": "PROD-0",
+						"amount": 2500,
+						"item_tax_rate": '{"ITBIS - OPSO": 0}',
+					},
+					{
+						"name": "item-18",
+						"item_code": "PROD-18",
+						"amount": 2500,
+						"item_tax_rate": '{"ITBIS - OPSO": 18}',
+					},
+					{
+						"name": "item-16",
+						"item_code": "PROD-16",
+						"amount": 2500,
+						"item_tax_rate": '{"ITBIS - OPSO": 16}',
+					},
+				],
+			),
+			currency_symbol="RD$",
+			_pos_next_item_tax_total=SimpleNamespace(amount=850),
+			json=json,
+		)
+
+		self.assertRegex(rendered, r"ITBIS @ \(18%\):</span>\s*<span>RD\$ 450\.00")
+		self.assertRegex(rendered, r"ITBIS @ \(16%\):</span>\s*<span>RD\$ 400\.00")
+		self.assertNotIn("ITBIS 18%:", rendered)
 
 	def test_tax_label_does_not_duplicate_at_sign(self):
 		rendered = self.environment.from_string(self.taxes_template).render(
@@ -541,6 +619,24 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			self.assertIsNone(get_pos_invoice_ecf_expiry_date("ACC-SINV-1"))
 
 		api.get_sales_invoice_receipt_metadata.assert_called_once_with("ACC-SINV-1")
+
+	def test_invoice_ecf_number_comes_from_the_central_ecf_metadata(self):
+		api = SimpleNamespace(
+			get_sales_invoice_receipt_metadata=Mock(return_value={"dgii_encf": "E310000000061"})
+		)
+		with patch("pos_next.api.dgii._get_ecf_api", return_value=api):
+			self.assertEqual(get_pos_invoice_ecf_number("ACC-SINV-1"), "E310000000061")
+
+		api.get_sales_invoice_receipt_metadata.assert_called_once_with("ACC-SINV-1")
+
+	def test_invoice_ecf_number_is_missing_without_central_metadata(self):
+		api = SimpleNamespace(get_sales_invoice_receipt_metadata=Mock(return_value=None))
+		with patch("pos_next.api.dgii._get_ecf_api", return_value=api):
+			self.assertIsNone(get_pos_invoice_ecf_number("ACC-SINV-1"))
+
+	def test_invoice_ecf_number_is_missing_when_dgii_encf_is_not_installed(self):
+		with patch("pos_next.api.dgii._get_ecf_api", return_value=None):
+			self.assertIsNone(get_pos_invoice_ecf_number("ACC-SINV-1"))
 
 	def test_fiscal_and_governmental_types_use_the_official_full_names(self):
 		credit_fiscal = self.render_details(dgii_ecf_type="31", tax_id="101010101")

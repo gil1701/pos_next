@@ -127,27 +127,58 @@
 				</div>
 
 				<div v-else class="quotation-list-panel overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-					<div class="hidden grid-cols-[minmax(9rem,1.3fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_auto] gap-4 border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 sm:grid">
+					<div class="hidden grid-cols-[minmax(9rem,1.3fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_auto_auto] gap-4 border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 sm:grid">
 						<span>{{ __('Quotation No.') }}</span>
 						<span>{{ __('Customer') }}</span>
 						<span>{{ __('Date') }}</span>
 						<span>{{ __('Time') }}</span>
 						<span class="text-end">{{ __('Amount') }}</span>
+						<span class="text-end">{{ __('Actions') }}</span>
 					</div>
-					<button
+					<div
 						v-for="quotation in quotations"
 						:key="quotation.name"
-						type="button"
-						@click="openQuotation(quotation)"
-						class="grid w-full grid-cols-1 gap-1 border-b border-slate-100 px-4 py-3 text-start transition-colors last:border-b-0 hover:bg-indigo-50/60 sm:grid-cols-[minmax(9rem,1.3fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_auto] sm:items-center sm:gap-4"
-						:data-testid="`quotation-row-${quotation.name}`"
+						class="grid grid-cols-1 gap-2 border-b border-slate-100 px-4 py-3 transition-colors last:border-b-0 hover:bg-indigo-50/60 sm:grid-cols-[minmax(9rem,1.3fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_auto_auto] sm:items-center sm:gap-4"
 					>
-						<span class="font-semibold text-indigo-700" dir="auto">{{ quotation.name }}</span>
-						<span class="truncate text-sm text-slate-700" dir="auto">{{ quotation.customer_name || quotation.customer }}</span>
-						<span class="text-sm text-slate-600"><span class="font-medium text-slate-500 sm:hidden">{{ __('Date') }}: </span>{{ formatDate(quotation.transaction_date) }}</span>
-						<span class="text-sm text-slate-600"><span class="font-medium text-slate-500 sm:hidden">{{ __('Time') }}: </span>{{ formatTime(quotation.creation) }}</span>
-						<span class="text-start font-bold tabular-nums text-slate-900 sm:text-end"><span class="font-medium text-slate-500 sm:hidden">{{ __('Amount') }}: </span>{{ formatCurrency(quotation.grand_total, quotation.currency) }}</span>
-					</button>
+						<button
+							type="button"
+							@click="openQuotation(quotation)"
+							class="grid w-full grid-cols-1 gap-1 text-start sm:col-span-5 sm:grid-cols-[minmax(9rem,1.3fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_auto] sm:items-center sm:gap-4"
+							:data-testid="`quotation-row-${quotation.name}`"
+						>
+							<span class="font-semibold text-indigo-700" dir="auto">{{ quotation.name }}</span>
+							<span class="truncate text-sm text-slate-700" dir="auto">{{ quotation.customer_name || quotation.customer }}</span>
+							<span class="text-sm text-slate-600"><span class="font-medium text-slate-500 sm:hidden">{{ __('Date') }}: </span>{{ formatDate(quotation.transaction_date) }}</span>
+							<span class="text-sm text-slate-600"><span class="font-medium text-slate-500 sm:hidden">{{ __('Time') }}: </span>{{ formatTime(quotation.creation) }}</span>
+							<span class="text-start font-bold tabular-nums text-slate-900 sm:text-end"><span class="font-medium text-slate-500 sm:hidden">{{ __('Amount') }}: </span>{{ formatCurrency(quotation.grand_total, quotation.currency) }}</span>
+						</button>
+						<div class="flex justify-end gap-2 sm:col-start-6 sm:row-start-1">
+							<button
+								type="button"
+								@click.stop="editQuotation(quotation)"
+								:disabled="isOffline"
+								class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
+								:title="isOffline ? __('Connect to the internet to edit a quotation') : __('Edit quotation')"
+								:aria-label="__('Edit quotation {0}', { 0: quotation.name })"
+								:data-testid="`quotation-edit-${quotation.name}`"
+							>
+								<FeatherIcon name="edit-2" class="h-4 w-4" />
+								<span class="hidden lg:inline">{{ __('Edit') }}</span>
+							</button>
+							<button
+								type="button"
+								@click.stop="deleteQuotation(quotation)"
+								:disabled="isOffline || deleting"
+								class="quotation-delete-button inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+								:title="isOffline ? __('Connect to the internet to delete a quotation') : __('Delete quotation')"
+								:aria-label="__('Delete quotation {0}', { 0: quotation.name })"
+								:data-testid="`quotation-delete-${quotation.name}`"
+							>
+								<FeatherIcon :name="deleting ? 'loader' : 'trash-2'" :class="['h-4 w-4', deleting ? 'animate-spin' : '']" />
+								<span class="hidden lg:inline">{{ __('Delete') }}</span>
+							</button>
+						</div>
+					</div>
 				</div>
 			</div>
 
@@ -212,7 +243,7 @@
 					</button>
 					<button
 						type="button"
-						@click="deleteQuotation"
+						@click="deleteQuotation()"
 						:disabled="isOffline || deleting"
 						class="quotation-delete-button inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
 						:title="isOffline ? __('Connect to the internet to delete a quotation') : __('Delete quotation')"
@@ -362,8 +393,19 @@ function printQuotation() {
 	if (!printWindow) showError(__("Allow pop-ups for this site and retry."))
 }
 
-async function deleteQuotation() {
-	const quotationName = selectedQuotation.value?.name
+function editQuotation(quotation) {
+	const quotationName = quotation?.name
+	if (!quotationName || props.isOffline) return
+
+	const editWindow = window.open(
+		`/app/quotation/${encodeURIComponent(quotationName)}`,
+		"_blank",
+	)
+	if (!editWindow) showError(__("Allow pop-ups for this site and retry."))
+}
+
+async function deleteQuotation(quotation = selectedQuotation.value) {
+	const quotationName = quotation?.name
 	if (!quotationName || props.isOffline || deleting.value) return
 	if (
 		!window.confirm(
@@ -381,7 +423,9 @@ async function deleteQuotation() {
 			quotation_name: quotationName,
 			pos_profile: props.posProfile,
 		})
-		selectedQuotation.value = null
+		if (selectedQuotation.value?.name === quotationName) {
+			selectedQuotation.value = null
+		}
 		await loadQuotations()
 	} catch (error) {
 		showError(

@@ -2273,6 +2273,24 @@ def get_invoice(invoice_name):
 	return invoice_data
 
 
+def _add_ecf_numbers_to_invoice_history(invoices, pos_profile):
+	if not invoices:
+		return
+
+	try:
+		from pos_next.api.dgii import get_pos_invoice_ecf_numbers
+
+		encf_by_invoice = get_pos_invoice_ecf_numbers(
+			[invoice.name for invoice in invoices], pos_profile=pos_profile
+		)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "POS Invoice History e-CF Lookup")
+		encf_by_invoice = {}
+
+	for invoice in invoices:
+		invoice.encf = encf_by_invoice.get(invoice.name)
+
+
 @frappe.whitelist()
 def get_invoices(
 	pos_profile: str,
@@ -2381,6 +2399,7 @@ def get_invoices(
 	)
 
 	invoice_names = [invoice.name for invoice in invoices]
+	_add_ecf_numbers_to_invoice_history(invoices, pos_profile)
 	payments_by_invoice = {}
 	if invoice_names:
 		payments = frappe.db.sql(

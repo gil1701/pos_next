@@ -15,7 +15,13 @@ vi.mock("@/stores/posSettings", () => ({
 }))
 vi.mock("@/utils/qzTray", () => ({ printHTML: vi.fn() }))
 
-import { buildReceiptHTML } from "../printInvoice"
+import { call } from "@/utils/apiWrapper"
+import {
+	buildReceiptDocumentHTML,
+	buildReceiptHTML,
+	getInvoicePrintFilename,
+	printInvoice,
+} from "../printInvoice"
 import { translatePrintLabel } from "../printLanguage"
 
 describe("local receipt footer", () => {
@@ -140,6 +146,15 @@ describe("local receipt footer", () => {
 		expect(html).toContain("ITBIS @ (16%):")
 	})
 
+	it("adds readable spacing between tax and line-total columns", () => {
+		const html = buildReceiptDocumentHTML(invoice)
+
+		expect(html).toMatch(/\.item-details\s*\{[^}]*column-gap:\s*12px/s)
+		expect(html).toMatch(/\.item-details > :last-child\s*\{[^}]*text-align:\s*right[^}]*white-space:\s*nowrap/s)
+		expect(html).toMatch(/\.subtotal-row\s*\{[^}]*column-gap:\s*12px/s)
+		expect(html).toMatch(/\.subtotal-row > :nth-child\(2\)[^{]*\{[^}]*text-align:\s*right[^}]*white-space:\s*nowrap/s)
+	})
+
 	it("prints the total discount across all units", () => {
 		const html = buildReceiptHTML({
 			...invoice,
@@ -205,5 +220,90 @@ describe("local receipt footer", () => {
 		expect(html).not.toContain("-1,593.00")
 		expect(creditNote.grand_total).toBe(-1593)
 		expect(creditNote.items[0].qty).toBe(-1)
+	})
+})
+
+describe("POS invoice PDF filename", () => {
+	it("prefers the e-CF number and falls back to the ERPNext invoice name", () => {
+		expect(
+			getInvoicePrintFilename({ name: "ACC-SINV-2026-00008", dgii_encf: "E310000000061" })
+		).toBe("E310000000061")
+		expect(getInvoicePrintFilename({ name: "ACC-SINV-2026-00008" })).toBe("ACC-SINV-2026-00008")
+		expect(getInvoicePrintFilename({ name: "ACC-SINV-1", dgii_encf: "../E310000000061" })).toBe(
+			"E310000000061"
+		)
+	})
+
+	it("uses the resolved filename as the local receipt document title", () => {
+		const html = buildReceiptDocumentHTML({
+			name: "ACC-SINV-2026-00008",
+			dgii_encf: "E310000000061",
+			items: [],
+		})
+
+		expect(html).toContain("<title>E310000000061</title>")
+	})
+
+	it("resolves the e-CF number and sets the native print page title before printing", async () => {
+		let loadHandler
+		const printWindow = {
+			document: { title: "" },
+			location: { href: "" },
+			addEventListener: vi.fn((event, handler) => {
+				if (event === "load") loadHandler = handler
+			}),
+			focus: vi.fn(),
+			print: vi.fn(),
+		}
+		vi.stubGlobal("window", { open: vi.fn(() => printWindow) })
+		call.mockResolvedValue({ message: "E310000000061" })
+
+		await printInvoice({ name: "ACC-SINV-2026-00008", doctype: "Sales Invoice" })
+
+		expect(call).toHaveBeenCalledWith("pos_next.api.dgii.get_pos_invoice_ecf_number", {
+			invoice_name: "ACC-SINV-2026-00008",
+		})
+		expect(new URL(printWindow.location.href, "http://localhost").searchParams.has("trigger_print")).toBe(
+			false
+		)
+		loadHandler()
+		expect(printWindow.document.title).toBe("E310000000061")
+		expect(printWindow.print).toHaveBeenCalledOnce()
+	})
+
+	it("keeps the ERPNext name when the central API has no e-CF number", async () => {
+		let loadHandler
+		const printWindow = {
+			document: { title: "" },
+			location: { href: "" },
+			addEventListener: vi.fn((event, handler) => {
+				if (event === "load") loadHandler = handler
+			}),
+			focus: vi.fn(),
+			print: vi.fn(),
+		}
+		vi.stubGlobal("window", { open: vi.fn(() => printWindow) })
+		call.mockResolvedValue({ message: null })
+
+		await printInvoice({ name: "ACC-SINV-2026-00008", doctype: "Sales Invoice" })
+		loadHandler()
+
+		expect(printWindow.document.title).toBe("ACC-SINV-2026-00008")
+	})
+
+	it("keeps the resolved e-CF number when the native print popup is blocked", async () => {
+		const fallbackWindow = {
+			document: { write: vi.fn(), close: vi.fn() },
+		}
+		vi.stubGlobal("window", {
+			open: vi.fn().mockReturnValueOnce(null).mockReturnValueOnce(fallbackWindow),
+		})
+		call.mockResolvedValue({ message: "E310000000061" })
+
+		await printInvoice({ name: "ACC-SINV-2026-00008", doctype: "Sales Invoice" })
+
+		expect(fallbackWindow.document.write).toHaveBeenCalledWith(
+			expect.stringContaining("<title>E310000000061</title>")
+		)
 	})
 })

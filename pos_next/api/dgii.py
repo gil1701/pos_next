@@ -510,6 +510,44 @@ def _get_or_create_dgii_customer(taxpayer, invoice):
 
 
 @frappe.whitelist()
+def get_pos_invoice_ecf_number(invoice_name):
+	"""Return the e-NCF for a POS invoice through dgii_encf's public API."""
+	if not invoice_name:
+		return None
+	ecf_api = _get_ecf_api()
+	if not ecf_api:
+		return None
+	metadata = ecf_api.get_sales_invoice_receipt_metadata(invoice_name)
+	return metadata.get("dgii_encf") if metadata else None
+
+
+def get_pos_invoice_ecf_numbers(invoice_names, pos_profile=None):
+	"""Return e-NCF numbers for a page of POS invoices through dgii_encf."""
+	if not invoice_names:
+		return {}
+	if isinstance(invoice_names, str):
+		invoice_names = [invoice_names]
+
+	ecf_api = _get_ecf_api()
+	if not ecf_api:
+		return {}
+
+	batch_lookup = getattr(ecf_api, "get_sales_invoice_ecf_numbers", None)
+	if callable(batch_lookup):
+		return batch_lookup(invoice_names, pos_profile=pos_profile) or {}
+
+	metadata_lookup = getattr(ecf_api, "get_sales_invoice_receipt_metadata", None)
+	if not callable(metadata_lookup):
+		return {}
+
+	return {
+		invoice_name: metadata["dgii_encf"]
+		for invoice_name in invoice_names
+		if (metadata := metadata_lookup(invoice_name)) and metadata.get("dgii_encf")
+	}
+
+
+@frappe.whitelist()
 def get_pos_invoice_ecf_expiry_date(invoice_name):
 	"""Return the expiry date of the sequence used for a POS invoice's e-CF."""
 	if not invoice_name:
