@@ -109,9 +109,13 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("document.title = filename", html)
 		self.assertIn("border-top: 2px solid #000", html)
 		self.assertNotIn("display: grid", html)
+		self.assertIn(".row.item-details > span:nth-child(2)", html)
+		self.assertIn(".row.subtotal-row .subtotal-item-tax", html)
+		self.assertIn("text-align: center", html)
 		self.assertIn("/* POS Next aligned receipt columns */", html)
 		self.assertIn(".item-details > span:nth-child(2)", html)
-		self.assertIn(".row.item-details > span:nth-child(3) { width: 30%; padding-left: 12px;", html)
+		self.assertIn(".row.item-details > span:nth-child(2),", html)
+		self.assertIn(".row.subtotal-row .subtotal-item-tax { width: 29%; text-align: center;", html)
 		self.assertIn('style="display: table; table-layout: fixed; width: 100%;"', html)
 		self.assertNotIn("Desarrollado por POS Next", html)
 		self.assertLess(
@@ -207,8 +211,11 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("$ 100.00", rendered)
 		self.assertEqual(rendered.count("ITBIS @ (18%):"), 1)
 		self.assertIn('class="row subtotal-row" style="font-size: 11px; font-weight: bold;', rendered)
-		self.assertIn('width: 46%; text-align: left;', rendered)
-		self.assertIn('padding-left: 8px; text-align: right; white-space: nowrap;', rendered)
+		self.assertRegex(
+			rendered,
+			r'(?s)class="subtotal-label">Subtotal:.*?class="subtotal-item-tax">\$ 41\.50.*?class="subtotal-amount">\$ 100\.00',
+		)
+		self.assertNotIn("padding-left: 8px", rendered)
 
 	def test_tax_template_splits_item_wise_tax_details_by_rate(self):
 		rendered = self.environment.from_string(self.taxes_template).render(

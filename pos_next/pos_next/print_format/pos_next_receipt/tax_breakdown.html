@@ -125,9 +125,9 @@
 {%- set total_taxes = doc.total_taxes_and_charges or tax_rows.total -%}
 {%- if total_taxes or tax_rows.has_amount -%}
 <div class="row subtotal-row" style="font-size: 11px; font-weight: bold; display: table; table-layout: fixed; border-collapse: collapse; width: 100%;">
-	<span style="display: table-cell; width: 46%; text-align: left;">Subtotal:</span>
-	<span style="display: table-cell; width: 27%; padding-left: 8px; text-align: right; white-space: nowrap;">{{ currency_symbol }} {{ "{:,.2f}".format(_pos_next_item_tax_total.amount|abs if positive_credit_note else _pos_next_item_tax_total.amount) }}</span>
-	<span style="display: table-cell; width: 27%; padding-left: 8px; text-align: right; white-space: nowrap;">{{ currency_symbol }} {{ "{:,.2f}".format((doc.grand_total - total_taxes)|abs if positive_credit_note else (doc.grand_total - total_taxes)) }}</span>
+	<span class="subtotal-label">Subtotal:</span>
+	<span class="subtotal-item-tax">{{ currency_symbol }} {{ "{:,.2f}".format(_pos_next_item_tax_total.amount|abs if positive_credit_note else _pos_next_item_tax_total.amount) }}</span>
+	<span class="subtotal-amount">{{ currency_symbol }} {{ "{:,.2f}".format((doc.grand_total - total_taxes)|abs if positive_credit_note else (doc.grand_total - total_taxes)) }}</span>
 </div>
 {%- for group in tax_rows.groups.values() -%}
 <div class="row" style="font-size: 11px;">

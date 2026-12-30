@@ -355,13 +355,14 @@ def _inject_receipt_ecf_details(
 			raise ValueError("POS Next Receipt is missing its expected style section")
 		aligned_columns = """\n<style>
 	/* POS Next aligned receipt columns */
-	.row > span { display: table-cell; vertical-align: middle; }
-	.row.item-details > span:first-child { width: 48%; text-align: left; }
-	.row.item-details > span:nth-child(2) { width: 22%; text-align: right; white-space: nowrap; }
-	.row.item-details > span:nth-child(3) { width: 30%; padding-left: 12px; text-align: right; white-space: nowrap; }
-	.row.subtotal-row > span:first-child { width: 40%; text-align: left; }
-	.row.subtotal-row > span:nth-child(2) { width: 30%; text-align: right; white-space: nowrap; }
-	.row.subtotal-row > span:nth-child(3) { width: 30%; text-align: right; white-space: nowrap; }
+	.row.item-details > span,
+	.row.subtotal-row > span { display: table-cell; box-sizing: border-box; vertical-align: middle; }
+	.row.item-details > span:first-child,
+	.row.subtotal-row .subtotal-label { width: 42%; text-align: left; }
+	.row.item-details > span:nth-child(2),
+	.row.subtotal-row .subtotal-item-tax { width: 29%; text-align: center; white-space: nowrap; }
+	.row.item-details > span:nth-child(3),
+	.row.subtotal-row .subtotal-amount { width: 29%; text-align: right; white-space: nowrap; }
 </style>\n"""
 		html = (
 			html[: style_end + len("</style>")]
